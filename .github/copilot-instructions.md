@@ -84,7 +84,7 @@ This is a serverless-ready Express.js API for aggregating event data from multip
 
 ### Serverless-Ready Design
 - **No server-side state or memory dependencies** - all state in database
-- **Database-driven cache** using Supabase `cache_control` table (12-hour TTL)
+- **Database-driven cache** using Supabase `cache_control` table (24-hour TTL)
 - **Stateless request handling** - each request is independent
 - **Webhook-based background jobs** for async processing (`/api/webhook/fetch-partner-data`)
 - **Environment detection**: Direct execution in development, webhook calls in production
@@ -242,7 +242,7 @@ LOG_LEVEL=info|debug|warn|error
 ### Tables
 - **`partner_events`** - Stores event data from external APIs
   - Key fields: `id` (primary key), `source`, `name`, `venue`, `location_id`, `date`, `artistlist`
-- **`cache_control`** - Manages cache TTL per location (12-hour default)
+- **`cache_control`** - Manages cache TTL per location (24-hour default)
   - Key fields:
     - `location_id` (primary key, TEXT) - City/location identifier
     - `last_update` (TIMESTAMP) - When data was last refreshed
@@ -255,7 +255,7 @@ LOG_LEVEL=info|debug|warn|error
   - `checkNeedsUpdate(locationId)` - Returns true if cache is stale (past next_update time)
   - `updateCacheTimestamp(locationId)` - Sets new timestamps after data refresh
   - `ensureCacheEntry(locationId)` - Creates cache entry if it doesn't exist
-- TTL is **12 hours** by default (configurable via `CACHE_MAX_AGE` constant)
+- TTL is **24 hours** by default (set by the `HOURS` constant in `src/services/cacheControl.ts`)
 - Cache entries are automatically created on first request if missing
 
 ## Data Transformation
