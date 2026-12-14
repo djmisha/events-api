@@ -116,7 +116,9 @@ router.get("/:id/:city", async (req: Request, res: Response) => {
 
         // Transform artistlist from joined data, sorted by display_order
         const artistlist = (event.prtnr_event_artists || [])
-          .sort((a: any, b: any) => (a.display_order ?? 0) - (b.display_order ?? 0))
+          .sort(
+            (a: any, b: any) => (a.display_order ?? 0) - (b.display_order ?? 0)
+          )
           .map((ea: any) => ea.prtnr_artists)
           .filter(Boolean)
           .map((artist: any) => ({
