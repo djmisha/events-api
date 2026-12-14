@@ -60,7 +60,7 @@ router.get("/:id/:city", async (req: Request, res: Response) => {
             ticketmaster_genre_id
           )
         ),
-        prtnr_event_artists!inner (
+        prtnr_event_artists (
           display_order,
           prtnr_artists (
             id,
@@ -93,8 +93,15 @@ router.get("/:id/:city", async (req: Request, res: Response) => {
       });
     }
 
+    // Keep events that have no artist links (club nights, festivals), but drop
+    // junk rows that have neither artists nor a name.
+    const visibleEvents = (events || []).filter((event: any) => {
+      const hasArtists = (event.prtnr_event_artists?.length ?? 0) > 0;
+      return hasArtists || !!event.name?.trim();
+    });
+
     // Transform events to include genres, venue, and artistlist in a more accessible format
-    const eventsWithGenres: EventWithGenres[] = (events || []).map(
+    const eventsWithGenres: EventWithGenres[] = visibleEvents.map(
       (event: any) => {
         const eventGenres = event.prtnr_event_genres || [];
         const genres = eventGenres
