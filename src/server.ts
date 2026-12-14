@@ -100,7 +100,7 @@ app.get("/", (req: Request, res: Response) => {
     version: "1.0.0",
     environment: process.env.NODE_ENV || "development",
     architecture: "serverless-ready",
-    caching: "Supabase cache_control table (6 hour TTL)",
+    caching: "Supabase cache_control table (24 hour TTL)",
     endpoints,
     authentication: authMethods,
   });

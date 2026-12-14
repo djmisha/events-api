@@ -211,7 +211,8 @@ const generateTicketmasterImageURL = (event: any): string | null => {
     event._embedded?.attractions?.[0]?.images &&
     event._embedded.attractions[0].images.length > 0
   ) {
-    return event._embedded.attractions[0].images[2].url;
+    const attractionImages = event._embedded.attractions[0].images;
+    return (attractionImages[2] ?? attractionImages[0]).url;
   }
   return null;
 };
