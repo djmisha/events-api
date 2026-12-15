@@ -181,16 +181,22 @@ const normalizeTicketmasterEvents = (
     .filter((event): event is PartnerEvent => event !== null);
 };
 
+/** Artist image base (R2). Legacy path still works through the web app's redirect. */
+const ARTIST_IMAGE_BASE = (
+  process.env.ARTIST_IMAGE_BASE ||
+  "https://www.grooverooster.com/images/artists"
+).replace(/\/+$/, "");
+
 /**
  * Generates a URL for the first artist's image in the artistlist array.
- * The URL format is: https://www.grooverooster.com/images/artists/{artistId}.jpg
+ * The URL format is: {ARTIST_IMAGE_BASE}/{edmtrainArtistId}.jpg
  * @param event - The PartnerEvent object containing the artistlist.
  * @returns The generated image URL string or null if no artist is available.
  */
 const generateEDMtrainImageURL = (event: PartnerEvent): string | null => {
   if (event.artistList && event.artistList.length > 0) {
     const artistId = event.artistList[0].id;
-    return `https://www.grooverooster.com/images/artists/${artistId}.jpg`;
+    return `${ARTIST_IMAGE_BASE}/${artistId}.jpg`;
   }
   return null;
 };
