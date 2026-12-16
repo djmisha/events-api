@@ -178,6 +178,36 @@ const toTrackedLink = (
   return link + (link.includes("?") ? "&" : "?") + added.join("&");
 };
 
+/** Lowest listed Ticketmaster price and its currency, or nulls. */
+const ticketmasterPrice = (
+  ranges: any
+): { price_min: number | null; price_currency: string | null } => {
+  const valid = (Array.isArray(ranges) ? ranges : []).filter(
+    (r: any) => typeof r?.min === "number" && Number.isFinite(r.min)
+  );
+  if (valid.length === 0) return { price_min: null, price_currency: null };
+  const lowest = valid.reduce((a: any, b: any) => (b.min < a.min ? b : a));
+  return {
+    price_min: lowest.min,
+    price_currency:
+      typeof lowest.currency === "string" && lowest.currency.trim()
+        ? lowest.currency.trim().toUpperCase()
+        : null,
+  };
+};
+
+const promoterName = (event: any): string | null => {
+  const name =
+    event.promoter?.name ??
+    event.promoters?.find((p: any) => p?.name?.trim())?.name;
+  return typeof name === "string" && name.trim() ? name.trim() : null;
+};
+
+const publicOnsaleStart = (event: any): string | null => {
+  const pub = event.sales?.public;
+  return pub?.startDateTime && pub.startTBD !== true ? pub.startDateTime : null;
+};
+
 /**
  * Normalizes an array of Ticketmaster events into PartnerEvent objects,
  * handling venue and attraction
@@ -227,7 +257,22 @@ const normalizeTicketmasterEvents = (
             event.dates?.start?.localDate ||
             new Date().toISOString().split("T")[0],
           starttime: extractTimeFromTimestamp(event.dates?.start?.localTime),
-          endtime: null,
+          endtime:
+            event.dates?.end?.approximate === true
+              ? null
+              : extractTimeFromTimestamp(
+                  typeof event.dates?.end?.localTime === "string"
+                    ? event.dates.end.localTime
+                    : null
+                ),
+          end_date:
+            event.dates?.end?.approximate === true
+              ? null
+              : event.dates?.end?.localDate || null,
+          ...ticketmasterPrice(event.priceRanges),
+          ticket_status: event.dates?.status?.code || null,
+          onsale_start: publicOnsaleStart(event),
+          organizer_name: promoterName(event),
           link: toTrackedLink(event.url, { citySlug, eventId }),
           image: generateTicketmasterImageURL(event),
           ages: null,

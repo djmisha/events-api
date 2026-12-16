@@ -343,6 +343,12 @@ async function upsertEventsWithRelations(
       date: event.date,
       starttime: event.starttime,
       endtime: event.endtime,
+      end_date: event.end_date ?? null,
+      price_min: event.price_min ?? null,
+      price_currency: event.price_currency ?? null,
+      ticket_status: event.ticket_status ?? null,
+      onsale_start: event.onsale_start ?? null,
+      organizer_name: event.organizer_name ?? null,
       createddate: event.createddate,
       location_id: event.location_id,
       venue_id: venueId, // Foreign key to prtnr_venues
