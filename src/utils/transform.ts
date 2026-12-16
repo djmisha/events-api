@@ -106,16 +106,91 @@ const normalizeEdmTrainEvents = (
 };
 
 /**
+ * impact.com deep-link domains the Ticketmaster campaign (4272) accepts and
+ * the site uses. Impact lists others too; anything not matched here is
+ * returned as the bare destination URL without the impact wrapper.
+ */
+const IMPACT_ALLOWED_HOSTS =
+  /(^|\.)(ticketmaster|livenation|ticketsnow|ticketweb|universe)\.[a-z.]+$/i;
+const IMPACT_LINK_PREFIX = "https://ticketmaster.evyy.net/c/";
+const IMPACT_SHARED_ID = "grooverooster";
+
+interface TrackedLinkContext {
+  citySlug?: string;
+  eventId?: number;
+}
+
+/** Removes every occurrence of a query parameter (case-insensitive key). */
+const stripQueryParam = (url: string, key: string): string => {
+  const queryStart = url.indexOf("?");
+  if (queryStart === -1) return url;
+  const kept = url
+    .slice(queryStart + 1)
+    .split("&")
+    .filter((pair) => pair.split("=")[0].toLowerCase() !== key.toLowerCase());
+  return (
+    url.slice(0, queryStart) + (kept.length > 0 ? `?${kept.join("&")}` : "")
+  );
+};
+
+/**
+ * Prepares a Ticketmaster link for display:
+ * - swaps the alias "sandiegohousemusic" for the numeric publisher id 5926009
+ * - non-impact links are returned unchanged
+ * - impact links whose destination host is not allowed (e.g. gofevo.com) are
+ *   unwrapped to the bare destination URL
+ * - allowed impact links get subId1 (city), subId3 (event id) and
+ *   sharedid=grooverooster appended. Existing values for those keys are
+ *   replaced. The existing "u=" value is never re-encoded.
+ */
+const toTrackedLink = (
+  raw: string | null | undefined,
+  ctx: TrackedLinkContext
+): string | null => {
+  if (!raw) return null;
+
+  const fixed = raw.replace("sandiegohousemusic", "5926009");
+  if (!fixed.startsWith(IMPACT_LINK_PREFIX)) return fixed;
+
+  try {
+    const destination = new URL(fixed).searchParams.get("u");
+    if (
+      destination &&
+      !IMPACT_ALLOWED_HOSTS.test(new URL(destination).hostname)
+    ) {
+      return destination;
+    }
+  } catch {
+    return fixed;
+  }
+
+  const added: string[] = [];
+  let link = fixed;
+  const add = (key: string, value: string | number | undefined): void => {
+    if (value === undefined || value === "") return;
+    link = stripQueryParam(link, key);
+    added.push(`${key}=${encodeURIComponent(String(value))}`);
+  };
+  add("subId1", ctx.citySlug);
+  add("subId3", ctx.eventId);
+  add("sharedid", IMPACT_SHARED_ID);
+
+  return link + (link.includes("?") ? "&" : "?") + added.join("&");
+};
+
+/**
  * Normalizes an array of Ticketmaster events into PartnerEvent objects,
  * handling venue and attraction
  * data.
  * @param events - The raw array of Ticketmaster event data.
  * @param cityId - The numeric ID of the city for location association.
+ * @param citySlug - Lowercase city slug, sent to impact as subId1.
  * @returns An array of normalized PartnerEvent objects.
  */
 const normalizeTicketmasterEvents = (
   events: any[],
-  cityId: number
+  cityId: number,
+  citySlug?: string
 ): PartnerEvent[] => {
   if (!Array.isArray(events)) {
     logger.warn("Ticketmaster events is not an array");
@@ -127,9 +202,10 @@ const normalizeTicketmasterEvents = (
       try {
         const venue = event._embedded?.venues?.[0];
         const attractions = event._embedded?.attractions || [];
+        const eventId = generateNumericIdFromString(event.id, "ticketmaster");
 
         return {
-          id: generateNumericIdFromString(event.id, "ticketmaster"),
+          id: eventId,
           source: "ticketmaster",
           name: event.name || "",
           venue: {
@@ -152,7 +228,7 @@ const normalizeTicketmasterEvents = (
             new Date().toISOString().split("T")[0],
           starttime: extractTimeFromTimestamp(event.dates?.start?.localTime),
           endtime: null,
-          link: event.url?.replace("sandiegohousemusic", "5926009") || null,
+          link: toTrackedLink(event.url, { citySlug, eventId }),
           image: generateTicketmasterImageURL(event),
           ages: null,
           festivalind: false,
@@ -166,9 +242,7 @@ const normalizeTicketmasterEvents = (
               "ticketmaster-artist"
             ),
             name: attraction.name || "",
-            link:
-              attraction.url?.replace("sandiegohousemusic", "5926009") ||
-              undefined,
+            link: toTrackedLink(attraction.url, { citySlug }) || undefined,
           })),
           createddate: new Date().toISOString(),
           classifications: event.classifications || null,

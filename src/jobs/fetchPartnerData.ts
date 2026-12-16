@@ -214,7 +214,11 @@ const processSourceUpdate = async (
   if (source === "edmtrain") {
     transformedEvents = transform.normalizeEdmTrainEvents(events, cityId);
   } else {
-    transformedEvents = transform.normalizeTicketmasterEvents(events, cityId);
+    transformedEvents = transform.normalizeTicketmasterEvents(
+      events,
+      cityId,
+      cityName.toLowerCase()
+    );
   }
 
   if (transformedEvents.length === 0) {
