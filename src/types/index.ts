@@ -16,6 +16,12 @@ export interface PartnerEvent {
   date: string;
   starttime?: string | null;
   endtime?: string | null;
+  end_date?: string | null;
+  price_min?: number | null;
+  price_currency?: string | null;
+  ticket_status?: string | null;
+  onsale_start?: string | null;
+  organizer_name?: string | null;
   link?: string | null;
   image: string | null;
   ages?: string | null;
@@ -151,6 +157,12 @@ export interface NormalizedEvent {
   date: string;
   starttime?: string;
   endtime?: string;
+  end_date?: string | null;
+  price_min?: number | null;
+  price_currency?: string | null;
+  ticket_status?: string | null;
+  onsale_start?: string | null;
+  organizer_name?: string | null;
   createddate: string;
   location_id: number;
   venue?: NormalizedVenue;
