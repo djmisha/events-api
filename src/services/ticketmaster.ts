@@ -86,6 +86,21 @@ const getCoordinates = async (
   return { latitude, longitude };
 };
 
+/** One Ticketmaster page. Retries once after 1.1 s on HTTP 429. */
+const getTicketmasterPage = async (url: string): Promise<any> => {
+  try {
+    return await axios.get(url, { timeout: 8000 });
+  } catch (error) {
+    if (axios.isAxiosError(error) && error.response?.status === 429) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 1100);
+      });
+      return axios.get(url, { timeout: 8000 });
+    }
+    throw error;
+  }
+};
+
 class TicketmasterService {
   private apiKey: string | undefined;
   private baseURL: string | undefined;
@@ -104,7 +119,8 @@ class TicketmasterService {
    */
   private buildRequestUrl(
     cityName: string,
-    coordinates: { latitude: number; longitude: number } | null
+    coordinates: { latitude: number; longitude: number } | null,
+    page = 0
   ): string {
     const startDateTime = `${new Date().toISOString().slice(0, 10)}T00:00:00Z`;
     const place = coordinates
@@ -115,8 +131,11 @@ class TicketmasterService {
         )}&radius=25&unit=miles`
       : `city=${encodeURIComponent(cityName.replace(/-/g, " "))}`;
 
-    return `${this.baseURL}apikey=${this.apiKey}&${place}&sort=date,asc&size=200&startDateTime=${startDateTime}&segmentId=KZFzniwnSyZfZ7v7nJ`;
+    return `${this.baseURL}apikey=${this.apiKey}&${place}&sort=date,asc&size=200&page=${page}&startDateTime=${startDateTime}&segmentId=KZFzniwnSyZfZ7v7nJ`;
   }
+
+  /** Deep paging limit: size * page < 1000, size 200, so pages 0..4. */
+  private static readonly MAX_PAGE = 4;
 
   async fetchEvents(
     cityId: number,
@@ -130,17 +149,57 @@ class TicketmasterService {
       );
     }
 
-    const requestUrl = this.buildRequestUrl(cityName, coordinates);
+    let requestUrl = this.buildRequestUrl(cityName, coordinates, 0);
+    const collected: TicketmasterEvent[] = [];
 
     try {
-      const response = await axios.get(requestUrl);
+      const first = await getTicketmasterPage(requestUrl);
+      const firstEvents: TicketmasterEvent[] =
+        first.data?._embedded?.events ?? [];
+      collected.push(...firstEvents);
 
-      if (
-        response.data &&
-        response.data._embedded &&
-        response.data._embedded.events
-      ) {
-        const { events } = response.data._embedded;
+      const totalPages: number = Number(first.data?.page?.totalPages ?? 1);
+      const lastPage = Math.min(totalPages - 1, TicketmasterService.MAX_PAGE);
+
+      for (let page = 1; page <= lastPage; page += 1) {
+        requestUrl = this.buildRequestUrl(cityName, coordinates, page);
+        try {
+          // Sequential on purpose: stays well under 5 requests per second.
+          // eslint-disable-next-line no-await-in-loop
+          const next = await getTicketmasterPage(requestUrl);
+          const nextEvents: TicketmasterEvent[] =
+            next.data?._embedded?.events ?? [];
+          if (nextEvents.length === 0) break;
+          collected.push(...nextEvents);
+        } catch (pageError) {
+          // Keep what earlier pages returned; the refresh still updates those rows.
+          logger.warn(
+            `Ticketmaster page ${page} failed for city: ${cityName}; keeping ${collected.length} events`,
+            {
+              status: axios.isAxiosError(pageError)
+                ? pageError.response?.status
+                : undefined,
+            }
+          );
+          break;
+        }
+      }
+
+      if (totalPages - 1 > TicketmasterService.MAX_PAGE) {
+        logger.warn(
+          `Ticketmaster has ${totalPages} pages for city: ${cityName}; only the first 1000 events are fetched (deep paging limit)`
+        );
+      }
+
+      // Drop duplicates that can appear when results shift between page requests.
+      const seen = new Set<string>();
+      const events = collected.filter((event) => {
+        if (!event?.id || seen.has(event.id)) return false;
+        seen.add(event.id);
+        return true;
+      });
+
+      if (events.length > 0) {
         logger.info(
           `Ticketmaster returned ${events.length} events for city: ${cityName}`
         );
