@@ -7,42 +7,16 @@ import { ApiResponse, EventWithGenres } from "../types";
 
 const router = express.Router();
 
-router.get("/:id/:city", async (req: Request, res: Response) => {
-  try {
-    const { id, city } = req.params;
+const yesterdayUTC = (): string => {
+  // Calculate the date for "yesterday" in UTC
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setUTCDate(today.getUTCDate() - 1); // Go back one day in UTC
 
-    if (!id || !city) {
-      return res.status(400).json({
-        error: "Missing required parameters: id and city",
-        message: "Please provide both ID and city in the URL path",
-        example: "/api/v1/events/123/chicago",
-      });
-    }
+  return yesterday.toISOString().split("T")[0]; // Format as YYYY-MM-DD
+};
 
-    const numericId = parseInt(id, 10);
-    if (Number.isNaN(numericId)) {
-      return res.status(400).json({
-        error: "Invalid ID parameter",
-        message: "ID must be a numeric value",
-        provided: id,
-      });
-    }
-
-    // Check cache status
-    const cacheStatus = await cacheControl.getCacheStatus(numericId);
-
-    // Calculate the date for "yesterday" in UTC
-    const today = new Date();
-    const yesterday = new Date(today);
-    yesterday.setUTCDate(today.getUTCDate() - 1); // Go back one day in UTC
-
-    const yesterdayDate = yesterday.toISOString().split("T")[0]; // Format as YYYY-MM-DD
-
-    // Always fetch current data from database first with joins for genres, venues, and artists
-    const { data: events, error } = await supabase
-      .from("prtnr_events")
-      .select(
-        `
+const EVENT_SELECT = `
         *,
         prtnr_venues (
           id,
@@ -67,10 +41,152 @@ router.get("/:id/:city", async (req: Request, res: Response) => {
             name
           )
         )
-      `
-      )
+      `;
+
+const toEventWithGenres = (event: any): EventWithGenres => {
+  const eventGenres = event.prtnr_event_genres || [];
+  const genres = eventGenres.map((eg: any) => eg.prtnr_genres).filter(Boolean);
+  const primaryGenre =
+    eventGenres.find((eg: any) => eg.classification_primary)?.prtnr_genres ||
+    null;
+
+  // Transform venue from joined data
+  const venue = event.prtnr_venues
+    ? {
+        name: event.prtnr_venues.name,
+        address: event.prtnr_venues.address || undefined,
+        city: event.prtnr_venues.city || undefined,
+        state: event.prtnr_venues.state || undefined,
+      }
+    : undefined;
+
+  // Transform artistlist from joined data, sorted by display_order
+  const artistlist = (event.prtnr_event_artists || [])
+    .sort((a: any, b: any) => (a.display_order ?? 0) - (b.display_order ?? 0))
+    .map((ea: any) => ea.prtnr_artists)
+    .filter(Boolean)
+    .map((artist: any) => ({
+      id: artist.id,
+      name: artist.name,
+    }));
+
+  // Remove the nested join tables and venue_id from the response
+  const {
+    prtnr_event_genres: _genres,
+    prtnr_venues: _venues,
+    prtnr_event_artists: _artists,
+    venue_id: _venueId,
+    ...eventData
+  } = event;
+
+  return {
+    ...eventData,
+    venue,
+    artistlist,
+    genres,
+    primary_genre: primaryGenre,
+  };
+};
+
+/**
+ * GET /api/v1/events/artist/:edmtrainId
+ * Upcoming events (from yesterday UTC) for one EDM Train artist id, read from our DB.
+ * Same per-event shape as the city route. No Cache-Control header and no background
+ * refresh; the web caches it for 6 h like city data (utils/getEvents.server.ts).
+ */
+router.get("/artist/:edmtrainId", async (req: Request, res: Response) => {
+  const { edmtrainId } = req.params;
+  const numericId = parseInt(edmtrainId, 10);
+  if (Number.isNaN(numericId)) {
+    return res.status(400).json({
+      error: "Invalid ID parameter",
+      message: "ID must be a numeric value",
+      provided: edmtrainId,
+    });
+  }
+
+  const empty = {
+    source: "database",
+    id: numericId,
+    count: 0,
+    data: [],
+  };
+
+  try {
+    const { data: artist, error: artistError } = await supabase
+      .from("prtnr_artists")
+      .select("id")
+      .eq("external_id", `edmtrain:${numericId}`)
+      .maybeSingle();
+    if (artistError) throw artistError;
+    if (!artist) return res.json(empty);
+
+    const { data: links, error: linkError } = await supabase
+      .from("prtnr_event_artists")
+      .select("event_id")
+      .eq("artist_id", artist.id);
+    if (linkError) throw linkError;
+    const eventIds = (links || []).map((link: any) => link.event_id);
+    if (eventIds.length === 0) return res.json(empty);
+
+    const { data: events, error } = await supabase
+      .from("prtnr_events")
+      .select(EVENT_SELECT)
+      .in("id", eventIds)
+      .gte("date", yesterdayUTC())
+      .order("date", { ascending: true });
+    if (error) throw error;
+
+    const data = (events || []).map(toEventWithGenres);
+    return res.json({
+      source: "database",
+      id: numericId,
+      count: data.length,
+      data,
+    });
+  } catch (error) {
+    logger.error({
+      msg: "Artist events endpoint error",
+      edmtrainId: numericId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return res.status(500).json({
+      error: "Database error",
+      message: "Failed to fetch artist events from database",
+    });
+  }
+});
+
+router.get("/:id/:city", async (req: Request, res: Response) => {
+  try {
+    const { id, city } = req.params;
+
+    if (!id || !city) {
+      return res.status(400).json({
+        error: "Missing required parameters: id and city",
+        message: "Please provide both ID and city in the URL path",
+        example: "/api/v1/events/123/chicago",
+      });
+    }
+
+    const numericId = parseInt(id, 10);
+    if (Number.isNaN(numericId)) {
+      return res.status(400).json({
+        error: "Invalid ID parameter",
+        message: "ID must be a numeric value",
+        provided: id,
+      });
+    }
+
+    // Check cache status
+    const cacheStatus = await cacheControl.getCacheStatus(numericId);
+
+    // Always fetch current data from database first with joins for genres, venues, and artists
+    const { data: events, error } = await supabase
+      .from("prtnr_events")
+      .select(EVENT_SELECT)
       .eq("location_id", numericId)
-      .gte("date", yesterdayDate) // Include events from yesterday onwards
+      .gte("date", yesterdayUTC()) // Include events from yesterday onwards
       .order("date", { ascending: true });
 
     if (error) {
@@ -101,56 +217,8 @@ router.get("/:id/:city", async (req: Request, res: Response) => {
     });
 
     // Transform events to include genres, venue, and artistlist in a more accessible format
-    const eventsWithGenres: EventWithGenres[] = visibleEvents.map(
-      (event: any) => {
-        const eventGenres = event.prtnr_event_genres || [];
-        const genres = eventGenres
-          .map((eg: any) => eg.prtnr_genres)
-          .filter(Boolean);
-        const primaryGenre =
-          eventGenres.find((eg: any) => eg.classification_primary)
-            ?.prtnr_genres || null;
-
-        // Transform venue from joined data
-        const venue = event.prtnr_venues
-          ? {
-              name: event.prtnr_venues.name,
-              address: event.prtnr_venues.address || undefined,
-              city: event.prtnr_venues.city || undefined,
-              state: event.prtnr_venues.state || undefined,
-            }
-          : undefined;
-
-        // Transform artistlist from joined data, sorted by display_order
-        const artistlist = (event.prtnr_event_artists || [])
-          .sort(
-            (a: any, b: any) => (a.display_order ?? 0) - (b.display_order ?? 0)
-          )
-          .map((ea: any) => ea.prtnr_artists)
-          .filter(Boolean)
-          .map((artist: any) => ({
-            id: artist.id,
-            name: artist.name,
-          }));
-
-        // Remove the nested join tables and venue_id from the response
-        const {
-          prtnr_event_genres: _genres,
-          prtnr_venues: _venues,
-          prtnr_event_artists: _artists,
-          venue_id: _venueId,
-          ...eventData
-        } = event;
-
-        return {
-          ...eventData,
-          venue,
-          artistlist,
-          genres,
-          primary_genre: primaryGenre,
-        };
-      }
-    );
+    const eventsWithGenres: EventWithGenres[] =
+      visibleEvents.map(toEventWithGenres);
 
     const response: ApiResponse<EventWithGenres[]> = {
       source: "database",
