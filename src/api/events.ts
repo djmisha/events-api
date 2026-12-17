@@ -88,9 +88,48 @@ const toEventWithGenres = (event: any): EventWithGenres => {
   };
 };
 
+const PLACEHOLDER_ARTIST_NAMES = new Set([
+  "tba",
+  "tbd",
+  "special guest",
+  "special guests",
+  "secret guest",
+  "surprise guest",
+  "surprise guests",
+  "various",
+  "various artists",
+]);
+
+function normalizeArtistName(name: string | null | undefined): string {
+  return (name ?? "").trim().toLowerCase();
+}
+
+// ticketmaster: artist rows whose lower(trim(name)) equals the EDM Train artist's.
+const findTicketmasterArtistIds = async (
+  name: string | null
+): Promise<string[]> => {
+  const key = normalizeArtistName(name);
+  if (!/[\p{L}\p{N}]/u.test(key) || PLACEHOLDER_ARTIST_NAMES.has(key)) {
+    return [];
+  }
+
+  const pattern = (name ?? "").trim().replace(/[\\%_]/g, (c) => `\\${c}`);
+  const { data, error } = await supabase
+    .from("prtnr_artists")
+    .select("id, name")
+    .like("external_id", "ticketmaster:%")
+    .ilike("name", pattern);
+  if (error) throw error;
+
+  return (data || [])
+    .filter((row: any) => normalizeArtistName(row.name) === key)
+    .map((row: any) => row.id);
+};
+
 /**
  * GET /api/v1/events/artist/:edmtrainId
  * Upcoming events (from yesterday UTC) for one EDM Train artist id, read from our DB.
+ * Ticketmaster events for the same artist name are included.
  * Same per-event shape as the city route. No Cache-Control header and no background
  * refresh; the web caches it for 6 h like city data (utils/getEvents.server.ts).
  */
@@ -115,7 +154,7 @@ router.get("/artist/:edmtrainId", async (req: Request, res: Response) => {
   try {
     const { data: artist, error: artistError } = await supabase
       .from("prtnr_artists")
-      .select("id")
+      .select("id, name")
       .eq("external_id", `edmtrain:${numericId}`)
       .maybeSingle();
     if (artistError) throw artistError;
@@ -126,13 +165,25 @@ router.get("/artist/:edmtrainId", async (req: Request, res: Response) => {
       .select("event_id")
       .eq("artist_id", artist.id);
     if (linkError) throw linkError;
-    const eventIds = (links || []).map((link: any) => link.event_id);
-    if (eventIds.length === 0) return res.json(empty);
+    const eventIds = new Set<number>(
+      (links || []).map((link: any) => link.event_id)
+    );
+
+    const tmArtistIds = await findTicketmasterArtistIds(artist.name);
+    if (tmArtistIds.length > 0) {
+      const { data: tmLinks, error: tmLinkError } = await supabase
+        .from("prtnr_event_artists")
+        .select("event_id")
+        .in("artist_id", tmArtistIds);
+      if (tmLinkError) throw tmLinkError;
+      (tmLinks || []).forEach((link: any) => eventIds.add(link.event_id));
+    }
+    if (eventIds.size === 0) return res.json(empty);
 
     const { data: events, error } = await supabase
       .from("prtnr_events")
       .select(EVENT_SELECT)
-      .in("id", eventIds)
+      .in("id", [...eventIds])
       .gte("date", yesterdayUTC())
       .order("date", { ascending: true });
     if (error) throw error;
