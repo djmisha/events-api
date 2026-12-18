@@ -11,6 +11,10 @@ export interface PartnerEvent {
     country?: string;
     latitude?: number;
     longitude?: number;
+    canonical_id?: string;
+    slug?: string;
+    canonical_name?: string;
+    is_placeholder?: boolean;
   };
   location_id: number;
   date: string;
@@ -41,6 +45,13 @@ export interface PartnerEvent {
   }>;
   createddate: string;
   classifications?: TicketmasterClassification[] | null;
+}
+
+export interface CanonicalVenueInfo {
+  id: string;
+  slug: string;
+  display_name: string;
+  is_placeholder: boolean;
 }
 
 export interface CacheControl {

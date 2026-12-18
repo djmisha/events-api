@@ -3,7 +3,7 @@ import supabase from "../services/supabaseClient";
 import logger from "../services/logger";
 import cacheControl from "../services/cacheControl";
 import backgroundJobs from "../services/backgroundJobs";
-import { ApiResponse, EventWithGenres } from "../types";
+import { ApiResponse, CanonicalVenueInfo, EventWithGenres } from "../types";
 
 const router = express.Router();
 
@@ -23,7 +23,9 @@ const EVENT_SELECT = `
           name,
           address,
           city,
-          state
+          state,
+          latitude,
+          longitude
         ),
         prtnr_event_genres (
           classification_primary,
@@ -43,20 +45,101 @@ const EVENT_SELECT = `
         )
       `;
 
-const toEventWithGenres = (event: any): EventWithGenres => {
+const venueKey = (venueId: string, locationId: number | string): string => {
+  const location = Number(locationId);
+  return `${venueId}:${location}`;
+};
+
+const loadCanonicalVenueMap = async (
+  events: Array<{ prtnr_venues?: { id?: string } | null }>
+): Promise<Map<string, CanonicalVenueInfo>> => {
+  const map = new Map<string, CanonicalVenueInfo>();
+  const venueIds = [
+    ...new Set(
+      events
+        .map((event) => event.prtnr_venues?.id)
+        .filter((id): id is string => Boolean(id))
+    ),
+  ];
+  if (venueIds.length === 0) return map;
+
+  const chunkSize = 150;
+  for (let offset = 0; offset < venueIds.length; offset += chunkSize) {
+    const chunk = venueIds.slice(offset, offset + chunkSize);
+    try {
+      const { data, error } = await supabase
+        .from("prtnr_venue_canonical_map")
+        .select(
+          `
+          venue_id,
+          location_id,
+          canonical_venues (
+            id,
+            slug,
+            display_name,
+            is_placeholder
+          )
+        `
+        )
+        .in("venue_id", chunk);
+      if (error) {
+        logger.warn({
+          msg: "Canonical venue map unavailable",
+          error: error.message,
+        });
+        return map;
+      }
+      (data || []).forEach((row: any) => {
+        const canonicalRaw = row.canonical_venues;
+        const canonical = Array.isArray(canonicalRaw)
+          ? canonicalRaw[0]
+          : canonicalRaw;
+        if (!canonical?.id || !row.venue_id) return;
+        map.set(venueKey(row.venue_id, row.location_id), {
+          id: canonical.id,
+          slug: canonical.slug,
+          display_name: canonical.display_name,
+          is_placeholder: Boolean(canonical.is_placeholder),
+        });
+      });
+    } catch (error) {
+      logger.warn({
+        msg: "Canonical venue map unavailable",
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return map;
+    }
+  }
+  return map;
+};
+
+const toEventWithGenres = (
+  event: any,
+  canonicalMap?: Map<string, CanonicalVenueInfo>
+): EventWithGenres => {
   const eventGenres = event.prtnr_event_genres || [];
   const genres = eventGenres.map((eg: any) => eg.prtnr_genres).filter(Boolean);
   const primaryGenre =
     eventGenres.find((eg: any) => eg.classification_primary)?.prtnr_genres ||
     null;
 
-  // Transform venue from joined data
-  const venue = event.prtnr_venues
+  const venueRow = event.prtnr_venues;
+  const canonical = venueRow
+    ? canonicalMap?.get(venueKey(venueRow.id, event.location_id))
+    : undefined;
+  const venue = venueRow
     ? {
-        name: event.prtnr_venues.name,
-        address: event.prtnr_venues.address || undefined,
-        city: event.prtnr_venues.city || undefined,
-        state: event.prtnr_venues.state || undefined,
+        id: venueRow.id,
+        name: venueRow.name,
+        address: venueRow.address || undefined,
+        city: venueRow.city || undefined,
+        state: venueRow.state || undefined,
+        canonical_id: canonical?.id,
+        slug: canonical?.slug,
+        canonical_name: canonical?.display_name,
+        is_placeholder: canonical?.is_placeholder ?? false,
+        latitude: venueRow.latitude ?? undefined,
+        longitude: venueRow.longitude ?? undefined,
       }
     : undefined;
 
@@ -188,7 +271,11 @@ router.get("/artist/:edmtrainId", async (req: Request, res: Response) => {
       .order("date", { ascending: true });
     if (error) throw error;
 
-    const data = (events || []).map(toEventWithGenres);
+    const canonicalMap = await loadCanonicalVenueMap(events || []);
+    const data = (events || []).map((event) => {
+      const shaped = toEventWithGenres(event, canonicalMap);
+      return shaped;
+    });
     return res.json({
       source: "database",
       id: numericId,
@@ -267,9 +354,11 @@ router.get("/:id/:city", async (req: Request, res: Response) => {
       return hasArtists || !!event.name?.trim();
     });
 
-    // Transform events to include genres, venue, and artistlist in a more accessible format
-    const eventsWithGenres: EventWithGenres[] =
-      visibleEvents.map(toEventWithGenres);
+    const canonicalMap = await loadCanonicalVenueMap(visibleEvents);
+    const eventsWithGenres: EventWithGenres[] = visibleEvents.map((event) => {
+      const shaped = toEventWithGenres(event, canonicalMap);
+      return shaped;
+    });
 
     const response: ApiResponse<EventWithGenres[]> = {
       source: "database",

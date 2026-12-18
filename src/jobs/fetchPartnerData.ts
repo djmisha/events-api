@@ -28,6 +28,7 @@ import transform from "../utils/transform";
 import logger from "../services/logger";
 import { PartnerEvent } from "../types";
 import { upsertEventsWithRelations } from "../services/normalizedDataBatch";
+import { refreshCanonicalVenuesForLocation } from "../services/canonicalVenues";
 
 /**
  * Clean up old events for a specific location.
@@ -180,6 +181,17 @@ export const execute = async (
 
     // Only run orphaned cleanup if events were actually deleted (optimization)
     await cleanupOrphanedRecords(deletedCount);
+
+    try {
+      await refreshCanonicalVenuesForLocation(cityId);
+    } catch (venueError) {
+      logger.error("Canonical venue refresh failed", {
+        error:
+          venueError instanceof Error ? venueError.message : String(venueError),
+        cityId,
+        cityName,
+      });
+    }
 
     await cacheControl.updateCacheTimestamp(cityId);
     logger.info(`Completed data fetch for ${cityName} (ID: ${cityId})`);
