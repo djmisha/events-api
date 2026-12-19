@@ -328,19 +328,22 @@ router.get("/artist/:edmtrainId", async (req: Request, res: Response) => {
       .order("date", { ascending: true });
     if (error) throw error;
 
-    const visibleArtistEvents = (events || []).filter(isVisibleEvent);
+    const visibleArtistEvents = ((events || []) as any[]).filter(
+      isVisibleEvent
+    );
     if (visibleArtistEvents.length === 0) return res.json(empty);
 
     const locationIds = [
       ...new Set(
         visibleArtistEvents
-          .map((event: any) =>
-            resolveCityLocationId({
+          .map((event: any) => {
+            const locationId = resolveCityLocationId({
               date: event.date,
               location_id: event.location_id,
               venue: { city: event.prtnr_venues?.city },
-            })
-          )
+            });
+            return locationId;
+          })
           .filter((id): id is number => id != null)
       ),
     ];
@@ -356,12 +359,14 @@ router.get("/artist/:edmtrainId", async (req: Request, res: Response) => {
       ...visibleArtistEvents,
       ...cityRows,
     ]);
-    const artistEvents = visibleArtistEvents.map((event) =>
-      toEventWithGenres(event, canonicalMap)
-    );
-    const cityEvents = cityRows.map((event) =>
-      toEventWithGenres(event, canonicalMap)
-    );
+    const artistEvents = visibleArtistEvents.map((event) => {
+      const shaped = toEventWithGenres(event, canonicalMap);
+      return shaped;
+    });
+    const cityEvents = cityRows.map((event) => {
+      const shaped = toEventWithGenres(event, canonicalMap);
+      return shaped;
+    });
 
     const eventsByLocation = new Map<number, EventWithGenres[]>();
     cityEvents.forEach((event) => {
@@ -461,7 +466,7 @@ router.get("/:id/:city", async (req: Request, res: Response) => {
 
     // Keep events that have no artist links (club nights, festivals), but drop
     // junk rows that have neither artists nor a name.
-    const visibleEvents = (events || []).filter(isVisibleEvent);
+    const visibleEvents = ((events || []) as any[]).filter(isVisibleEvent);
 
     const canonicalMap = await loadCanonicalVenueMap(visibleEvents);
     const eventsWithGenres: EventWithGenres[] = visibleEvents.map((event) => {

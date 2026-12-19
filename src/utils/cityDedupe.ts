@@ -18,8 +18,10 @@ export interface DedupeEvent {
 
 const sourceOf = (e: DedupeEvent) => e.source || e.eventSource;
 
-export const isTicketmaster = (e: DedupeEvent) =>
-  sourceOf(e) === "ticketmaster";
+export const isTicketmaster = (e: DedupeEvent) => {
+  const ticketmaster = sourceOf(e) === "ticketmaster";
+  return ticketmaster;
+};
 
 export const isEdmTrain = (e: DedupeEvent) => sourceOf(e) === "edmtrain";
 
@@ -114,14 +116,16 @@ export const normalizeVenue = (str: string, city: string): string => {
     .trim();
 };
 
-const ascii = (s?: string) =>
-  (s || "")
+const ascii = (s?: string) => {
+  const normalized = (s || "")
     .replace(/[łŁ]/g, "l")
     .replace(/[øØ]/g, "o")
     .replace(/[đĐ]/g, "d")
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
+  return normalized;
+};
 
 const normKey = (s?: string) => ascii(s).replace(/[^a-z0-9]/g, "");
 
@@ -142,10 +146,12 @@ const GENERIC = new Set([
   "presents",
 ]);
 
-const words = (s?: string) =>
-  ascii(s)
+const words = (s?: string) => {
+  const tokens = ascii(s)
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
+  return tokens;
+};
 
 // Venue tokens minus generic words, the page city, and each venue's own city/state.
 export const venueTokens = (
@@ -161,15 +167,19 @@ export const venueTokens = (
   );
 };
 
-const tokenMatch = (t: string, u: string) =>
-  t === u
-    ? t.length >= 3
-    : Math.min(t.length, u.length) >= 5 && (t.startsWith(u) || u.startsWith(t));
+const tokenMatch = (t: string, u: string) => {
+  if (t === u) return t.length >= 3;
+  return (
+    Math.min(t.length, u.length) >= 5 && (t.startsWith(u) || u.startsWith(t))
+  );
+};
 
-const artistsOf = (e: DedupeEvent) =>
-  (e.artistlist || e.artistList || [])
+const artistsOf = (e: DedupeEvent) => {
+  const names = (e.artistlist || e.artistList || [])
     .map((a) => normKey(a.name))
     .filter(Boolean);
+  return names;
+};
 
 // Signal 1: shared artist, artist name inside the other title, or matching titles.
 export const hasShowSignal = (a: DedupeEvent, b: DedupeEvent): boolean => {
@@ -199,7 +209,7 @@ export const hasVenueSignal = (
   a: DedupeEvent,
   b: DedupeEvent,
   cityWords: Set<string>,
-  currentVenueMatch: (a: DedupeEvent, b: DedupeEvent) => boolean
+  currentVenueMatch: (left: DedupeEvent, right: DedupeEvent) => boolean
 ): boolean => {
   if (currentVenueMatch(a, b)) return true;
   const ta = venueTokens(a.venue, cityWords);
@@ -223,12 +233,13 @@ export const dropEdmTrainDuplicatesOfTicketmaster = <T extends DedupeEvent>(
   if (tmRows.length === 0) return kept;
   return kept.filter((e) => {
     if (!isEdmTrain(e)) return true;
-    return !tmRows.some(
-      (tm) =>
+    return !tmRows.some((tm) => {
+      const duplicate =
         tm.date === e.date &&
         hasShowSignal(e, tm) &&
-        hasVenueSignal(e, tm, cityWords, currentVenueMatch)
-    );
+        hasVenueSignal(e, tm, cityWords, currentVenueMatch);
+      return duplicate;
+    });
   });
 };
 
@@ -273,26 +284,33 @@ export const removeDuplicateEvents = <T extends DedupeEvent>(
     if (duplicateIndex !== -1) {
       const eventSource = event.source || event.eventSource;
       if (eventSource === "ticketmaster") {
-        accepted[duplicateIndex] = event;
+        const next = accepted.slice();
+        next[duplicateIndex] = event;
+        return next;
       }
-    } else {
-      accepted.push(event);
+      return accepted;
     }
-    return accepted;
+    return accepted.concat(event);
   }, []);
 
   // Pass 2: cross-source only. Remove EDM Train rows that duplicate any Ticketmaster row.
   const cityWords = cityWordsOf(city);
-  return dropEdmTrainDuplicatesOfTicketmaster(acc, events, cityWords, (a, b) =>
-    isSameVenue(a as T, b as T, city)
+  return dropEdmTrainDuplicatesOfTicketmaster(
+    acc,
+    events,
+    cityWords,
+    (left, right) => {
+      const same = isSameVenue(left as T, right as T, city);
+      return same;
+    }
   );
 };
 
 /**
  * Sort events by date (earliest first)
  */
-export const sortEventsByDate = <T extends DedupeEvent>(events: T[]): T[] =>
-  events.sort((a: T, b: T) => {
+export const sortEventsByDate = <T extends DedupeEvent>(events: T[]): T[] => {
+  const sorted = events.sort((a: T, b: T) => {
     // Handle cases where date might be null or undefined
     if (!a.date && !b.date) return 0;
     if (!a.date) return 1; // Put events without dates at the end
@@ -305,12 +323,16 @@ export const sortEventsByDate = <T extends DedupeEvent>(events: T[]): T[] =>
     // Sort in ascending order (earliest first)
     return dateA.getTime() - dateB.getTime();
   });
+  return sorted;
+};
 
 /**
  * Format TicketMaster events with event name as artist if no artists found
  */
-const formatTicketMasterEventName = <T extends DedupeEvent>(events: T[]): T[] =>
-  events.map((event: T) => {
+const formatTicketMasterEventName = <T extends DedupeEvent>(
+  events: T[]
+): T[] => {
+  const formatted = events.map((event: T) => {
     if (
       event.source === "ticketmaster" &&
       event.artistlist &&
@@ -326,10 +348,12 @@ const formatTicketMasterEventName = <T extends DedupeEvent>(events: T[]): T[] =>
 
     return event;
   });
+  return formatted;
+};
 
 // Function to handle EDM Train events with no artists
-const formatEDMTrainEvents = <T extends DedupeEvent>(events: T[]): T[] =>
-  events.map((event: T) => {
+const formatEDMTrainEvents = <T extends DedupeEvent>(events: T[]): T[] => {
+  const formatted = events.map((event: T) => {
     if (
       event.source === "edmtrain" &&
       event.name &&
@@ -345,6 +369,8 @@ const formatEDMTrainEvents = <T extends DedupeEvent>(events: T[]): T[] =>
     }
     return event;
   });
+  return formatted;
+};
 
 /**
  * City-list pipeline used by grooverooster-web processSDHMEvents, minus the
@@ -380,10 +406,18 @@ const isSameArtistVenue = (a: DedupeEvent, b: DedupeEvent): boolean => {
   return calculateVenueSimilarity(a.venue.name, b.venue.name, city) >= 0.8;
 };
 
-export const dedupeArtistEvents = <T extends DedupeEvent>(events: T[]): T[] =>
-  dropEdmTrainDuplicatesOfTicketmaster(events, events, cityWordsOf(), (a, b) =>
-    isSameArtistVenue(a as T, b as T)
+export const dedupeArtistEvents = <T extends DedupeEvent>(events: T[]): T[] => {
+  const deduped = dropEdmTrainDuplicatesOfTicketmaster(
+    events,
+    events,
+    cityWordsOf(),
+    (left, right) => {
+      const same = isSameArtistVenue(left as T, right as T);
+      return same;
+    }
   );
+  return deduped;
+};
 
 const sameExactVenueName = (a: DedupeEvent, b: DedupeEvent): boolean => {
   const left = a.venue?.name;
@@ -477,8 +511,10 @@ const CITY_NAME_BY_ID = new Map<number, string>([
   [103, "Milwaukee"],
 ]);
 
-const toSlug = (value: string): string =>
-  value.split(" ").join("-").toLowerCase();
+const toSlug = (value: string): string => {
+  const slug = value.split(" ").join("-").toLowerCase();
+  return slug;
+};
 
 const CITY_ID_BY_SLUG = new Map<string, number>(
   [...CITY_NAME_BY_ID.entries()].map(([id, city]) => [toSlug(city), id])
