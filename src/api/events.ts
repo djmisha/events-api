@@ -4,6 +4,14 @@ import logger from "../services/logger";
 import cacheControl from "../services/cacheControl";
 import backgroundJobs from "../services/backgroundJobs";
 import { ApiResponse, CanonicalVenueInfo, EventWithGenres } from "../types";
+import {
+  cityNameForLocationId,
+  dedupeArtistEvents,
+  processCityEvents,
+  reconcileArtistEventsWithCityLists,
+  resolveCityLocationId,
+  sortEventsByDate,
+} from "../utils/cityDedupe";
 
 const router = express.Router();
 
@@ -17,7 +25,25 @@ const yesterdayUTC = (): string => {
 };
 
 const EVENT_SELECT = `
-        *,
+        id,
+        source,
+        name,
+        location_id,
+        date,
+        starttime,
+        endtime,
+        end_date,
+        link,
+        image,
+        ages,
+        festivalind,
+        livestreamind,
+        electronicgenreind,
+        price_min,
+        price_currency,
+        ticket_status,
+        onsale_start,
+        organizer_name,
         prtnr_venues (
           id,
           name,
@@ -30,10 +56,7 @@ const EVENT_SELECT = `
         prtnr_event_genres (
           classification_primary,
           prtnr_genres (
-            id,
-            name,
-            normalized_name,
-            ticketmaster_genre_id
+            name
           )
         ),
         prtnr_event_artists (
@@ -209,12 +232,46 @@ const findTicketmasterArtistIds = async (
     .map((row: any) => row.id);
 };
 
+const PAGE_SIZE = 1000;
+
+const isVisibleEvent = (event: any): boolean => {
+  const hasArtists = (event.prtnr_event_artists?.length ?? 0) > 0;
+  return hasArtists || !!event.name?.trim();
+};
+
+// Page past Supabase's 1,000-row default so large cities are complete.
+const loadUpcomingEventsForLocations = async (
+  locationIds: number[]
+): Promise<any[]> => {
+  const rows: any[] = [];
+  let from = 0;
+  let hasMore = true;
+  while (hasMore) {
+    const { data, error } = await supabase
+      .from("prtnr_events")
+      .select(EVENT_SELECT)
+      .in("location_id", locationIds)
+      .gte("date", yesterdayUTC())
+      .order("date")
+      .order("id")
+      .range(from, from + PAGE_SIZE - 1);
+    if (error) throw error;
+    const page = data || [];
+    rows.push(...page);
+    hasMore = page.length === PAGE_SIZE;
+    from += PAGE_SIZE;
+  }
+  return rows;
+};
+
 /**
  * GET /api/v1/events/artist/:edmtrainId
  * Upcoming events (from yesterday UTC) for one EDM Train artist id, read from our DB.
  * Ticketmaster events for the same artist name are included.
- * Same per-event shape as the city route. No Cache-Control header and no background
- * refresh; the web caches it for 6 h like city data (utils/getEvents.server.ts).
+ * Returns canonical city-list rows (same survivors the city pages keep after
+ * cross-source dedupe). Same per-event shape as the city route. No Cache-Control
+ * header and no background refresh; the web caches it for 6 h like city data
+ * (utils/getEvents.server.ts).
  */
 router.get("/artist/:edmtrainId", async (req: Request, res: Response) => {
   const { edmtrainId } = req.params;
@@ -271,11 +328,71 @@ router.get("/artist/:edmtrainId", async (req: Request, res: Response) => {
       .order("date", { ascending: true });
     if (error) throw error;
 
-    const canonicalMap = await loadCanonicalVenueMap(events || []);
-    const data = (events || []).map((event) => {
+    const visibleArtistEvents = ((events || []) as any[]).filter(
+      isVisibleEvent
+    );
+    if (visibleArtistEvents.length === 0) return res.json(empty);
+
+    const locationIds = [
+      ...new Set(
+        visibleArtistEvents
+          .map((event: any) => {
+            const locationId = resolveCityLocationId({
+              date: event.date,
+              location_id: event.location_id,
+              venue: { city: event.prtnr_venues?.city },
+            });
+            return locationId;
+          })
+          .filter((id): id is number => id != null)
+      ),
+    ];
+
+    const cityRows =
+      locationIds.length > 0
+        ? (await loadUpcomingEventsForLocations(locationIds)).filter(
+            isVisibleEvent
+          )
+        : [];
+
+    const canonicalMap = await loadCanonicalVenueMap([
+      ...visibleArtistEvents,
+      ...cityRows,
+    ]);
+    const artistEvents = visibleArtistEvents.map((event) => {
       const shaped = toEventWithGenres(event, canonicalMap);
       return shaped;
     });
+    const cityEvents = cityRows.map((event) => {
+      const shaped = toEventWithGenres(event, canonicalMap);
+      return shaped;
+    });
+
+    const eventsByLocation = new Map<number, EventWithGenres[]>();
+    cityEvents.forEach((event) => {
+      const locationId = Number(event.location_id);
+      const list = eventsByLocation.get(locationId) || [];
+      list.push(event);
+      eventsByLocation.set(locationId, list);
+    });
+
+    const cityLists = new Map<number, EventWithGenres[] | null>();
+    locationIds.forEach((locationId) => {
+      const city = cityNameForLocationId(locationId);
+      if (!city) {
+        cityLists.set(locationId, null);
+        return;
+      }
+      cityLists.set(
+        locationId,
+        processCityEvents(eventsByLocation.get(locationId) || [], city)
+      );
+    });
+
+    const deduped = dedupeArtistEvents(artistEvents);
+    const data = sortEventsByDate(
+      reconcileArtistEventsWithCityLists(deduped, cityLists)
+    );
     return res.json({
       source: "database",
       id: numericId,
@@ -349,10 +466,7 @@ router.get("/:id/:city", async (req: Request, res: Response) => {
 
     // Keep events that have no artist links (club nights, festivals), but drop
     // junk rows that have neither artists nor a name.
-    const visibleEvents = (events || []).filter((event: any) => {
-      const hasArtists = (event.prtnr_event_artists?.length ?? 0) > 0;
-      return hasArtists || !!event.name?.trim();
-    });
+    const visibleEvents = ((events || []) as any[]).filter(isVisibleEvent);
 
     const canonicalMap = await loadCanonicalVenueMap(visibleEvents);
     const eventsWithGenres: EventWithGenres[] = visibleEvents.map((event) => {
