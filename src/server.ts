@@ -1,4 +1,5 @@
 import express, { Request, Response, NextFunction } from "express";
+import compression from "compression";
 import cors from "cors";
 import dotenv from "dotenv";
 
@@ -17,6 +18,7 @@ const PORT = process.env.PORT || 8000;
 
 // Middleware
 app.use(cors());
+app.use(compression());
 app.use(express.json());
 
 // Request logging middleware
