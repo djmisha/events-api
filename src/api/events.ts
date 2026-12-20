@@ -239,27 +239,72 @@ const isVisibleEvent = (event: any): boolean => {
   return hasArtists || !!event.name?.trim();
 };
 
-// Page past Supabase's 1,000-row default so large cities are complete.
-const loadUpcomingEventsForLocations = async (
-  locationIds: number[]
+type CityDatePair = { locationId: number; date: string };
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+// Unique (resolved city, date) pairs from the artist's visible events.
+// Same resolveCityLocationId as locationIds so reconciliation looks up the
+// same city keys. Skip unresolved cities and dates that are not YYYY-MM-DD.
+const cityDatePairsFromEvents = (events: any[]): CityDatePair[] => {
+  const pairKeys = new Set<string>();
+  const pairs: CityDatePair[] = [];
+  events.forEach((event: any) => {
+    const locationId = resolveCityLocationId({
+      date: event.date,
+      location_id: event.location_id,
+      venue: { city: event.prtnr_venues?.city },
+    });
+    const date = typeof event.date === "string" ? event.date.split("T")[0] : "";
+    if (locationId == null || !DATE_ONLY.test(date)) return;
+    const key = `${locationId}|${date}`;
+    if (pairKeys.has(key)) return;
+    pairKeys.add(key);
+    pairs.push({ locationId, date });
+  });
+  return pairs;
+};
+
+const pairOrFilter = (pairs: CityDatePair[]): string => {
+  const filter = pairs
+    .map((p) => `and(location_id.eq.${p.locationId},date.eq.${p.date})`)
+    .join(",");
+  return filter;
+};
+
+// Keep each PostgREST `.or()` under typical URL limits while still matching
+// exact (location_id, date) pairs.
+const PAIR_OR_CHUNK_SIZE = 40;
+
+// Only city rows on the artist's own (city, date) pairs. Every dedupe and
+// reconcile comparison requires an exact date match, so other dates can't
+// change the result. Page past Supabase's 1,000-row default.
+const loadCityEventsForPairs = async (
+  pairs: CityDatePair[]
 ): Promise<any[]> => {
+  if (pairs.length === 0) return [];
+
   const rows: any[] = [];
-  let from = 0;
-  let hasMore = true;
-  while (hasMore) {
-    const { data, error } = await supabase
-      .from("prtnr_events")
-      .select(EVENT_SELECT)
-      .in("location_id", locationIds)
-      .gte("date", yesterdayUTC())
-      .order("date")
-      .order("id")
-      .range(from, from + PAGE_SIZE - 1);
-    if (error) throw error;
-    const page = data || [];
-    rows.push(...page);
-    hasMore = page.length === PAGE_SIZE;
-    from += PAGE_SIZE;
+  for (let offset = 0; offset < pairs.length; offset += PAIR_OR_CHUNK_SIZE) {
+    const chunk = pairs.slice(offset, offset + PAIR_OR_CHUNK_SIZE);
+    const orFilter = pairOrFilter(chunk);
+    let from = 0;
+    let hasMore = true;
+    while (hasMore) {
+      const { data, error } = await supabase
+        .from("prtnr_events")
+        .select(EVENT_SELECT)
+        .or(orFilter)
+        .gte("date", yesterdayUTC())
+        .order("date")
+        .order("id")
+        .range(from, from + PAGE_SIZE - 1);
+      if (error) throw error;
+      const page = data || [];
+      rows.push(...page);
+      hasMore = page.length === PAGE_SIZE;
+      from += PAGE_SIZE;
+    }
   }
   return rows;
 };
@@ -348,11 +393,11 @@ router.get("/artist/:edmtrainId", async (req: Request, res: Response) => {
       ),
     ];
 
+    const pairs = cityDatePairsFromEvents(visibleArtistEvents);
+
     const cityRows =
-      locationIds.length > 0
-        ? (await loadUpcomingEventsForLocations(locationIds)).filter(
-            isVisibleEvent
-          )
+      pairs.length > 0
+        ? (await loadCityEventsForPairs(pairs)).filter(isVisibleEvent)
         : [];
 
     const canonicalMap = await loadCanonicalVenueMap([
