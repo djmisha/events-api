@@ -1,0 +1,107 @@
+name: Deploy production
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency: deploy-production-api
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Build
+        run: |
+          npm run build
+          test -f dist/server.js
+
+      - name: Assemble release artifact
+        run: |
+          rm -rf release
+          mkdir release
+          cp -R dist package.json package-lock.json release/
+          (cd release && npm ci --omit=dev --ignore-scripts)
+          echo "BUILD_SHA=$GITHUB_SHA" > release/.env
+
+      - name: Configure SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if [ -n "$DEPLOY_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -p "$DEPLOY_PORT" "$DEPLOY_HOST" > ~/.ssh/known_hosts
+          fi
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Upload release
+        run: |
+          rsync -az --delete \
+            -e "ssh -i ~/.ssh/deploy_key -p $DEPLOY_PORT -o UserKnownHostsFile=$HOME/.ssh/known_hosts" \
+            release/ "$DEPLOY_USER@$DEPLOY_HOST:/home/grooverooster/releases/api/$GITHUB_SHA/"
+
+      - name: Switch release, verify and prune
+        run: |
+          ssh -i ~/.ssh/deploy_key -p "$DEPLOY_PORT" -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            "$DEPLOY_USER@$DEPLOY_HOST" "GITHUB_SHA='$GITHUB_SHA' bash -s" <<'REMOTE'
+          set -euo pipefail
+          LINK=/home/grooverooster/current/api
+          NEW=/home/grooverooster/releases/api/$GITHUB_SHA
+          PREV=$(readlink -f "$LINK")
+          ln -sfn "$NEW" "$LINK.tmp" && mv -Tf "$LINK.tmp" "$LINK"
+          sudo /usr/bin/systemctl restart grooverooster-api
+          ok=0
+          for i in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:3002/health/live | grep -q '"status":"ok"'; then ok=1; break; fi
+            sleep 1
+          done
+          if [ "$ok" != 1 ]; then
+            ln -sfn "$PREV" "$LINK.tmp" && mv -Tf "$LINK.tmp" "$LINK"
+            sudo /usr/bin/systemctl restart grooverooster-api
+            sudo /usr/bin/journalctl -u grooverooster-api -n 100 --no-pager || true
+            exit 1
+          fi
+
+          CURRENT=$(readlink -f "$LINK")
+          KEEP=$(find /home/grooverooster/releases/api -mindepth 1 -maxdepth 1 -type d \
+            -printf '%T@ %f\n' | sort -rn | head -n 2 | cut -d' ' -f2-)
+          for d in /home/grooverooster/releases/api/*; do
+            [ -d "$d" ] || continue
+            if [ "$d" = "$CURRENT" ]; then continue; fi
+            b=$(basename "$d")
+            if printf '%s\n' "$KEEP" | grep -qx "$b"; then continue; fi
+            rm -rf -- "$d"
+          done
+          REMOTE
