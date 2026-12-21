@@ -130,8 +130,9 @@ app.use("*", (req: Request, res: Response) => {
 
 // Only start the server in development or when running standalone (not serverless)
 if (require.main === module) {
-  app.listen(PORT, () => {
-    logger.info(`Events API server running on port ${PORT}`);
+  const host = process.env.HOST || "127.0.0.1";
+  app.listen(Number(PORT), host, () => {
+    logger.info(`Events API server running on ${host}:${PORT}`);
   });
 }
 

@@ -14,6 +14,17 @@ interface HealthCheck {
   };
 }
 
+router.get("/live", (req: Request, res: Response) => {
+  res
+    .set("Cache-Control", "no-store")
+    .status(200)
+    .json({
+      status: "ok",
+      uptime: process.uptime(),
+      sha: process.env.BUILD_SHA || null,
+    });
+});
+
 router.get("/", async (req: Request, res: Response) => {
   const healthCheck: HealthCheck = {
     status: "OK",
