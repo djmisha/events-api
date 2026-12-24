@@ -253,6 +253,10 @@ WEBHOOK_SECRET=your-secure-random-string
 # Application
 NODE_ENV=production
 PORT=8000
+
+# Sentry (optional — error tracking is enabled when SENTRY_DSN is set)
+SENTRY_DSN=your-sentry-dsn
+SENTRY_ENVIRONMENT=production
 ```
 
 ## TypeScript Features

@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/node";
 import express, { Request, Response } from "express";
 import edmTrainService from "../services/edmTrain";
 import ticketmasterService from "../services/ticketmaster";
@@ -48,6 +49,7 @@ router.get("/edmtrain/:id/:city", async (req: Request, res: Response) => {
       transformedData: transformedEvents,
     });
   } catch (error) {
+    Sentry.captureException(error);
     logger.error("EDM Train test endpoint error:", error);
     res.status(500).json({
       error: "EDM Train API error",
@@ -101,6 +103,7 @@ router.get("/ticketmaster/:id/:city", async (req: Request, res: Response) => {
       transformedData: transformedEvents,
     });
   } catch (error) {
+    Sentry.captureException(error);
     logger.error("Ticketmaster test endpoint error:", error);
     res.status(500).json({
       error: "Ticketmaster API error",
@@ -176,6 +179,7 @@ router.get("/combined/:id/:city", async (req: Request, res: Response) => {
       },
     });
   } catch (error) {
+    Sentry.captureException(error);
     logger.error("Combined test endpoint error:", error);
     res.status(500).json({
       error: "Combined API error",

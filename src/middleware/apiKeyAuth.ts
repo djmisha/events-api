@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/node";
 import { Request, Response, NextFunction } from "express";
 import logger from "../services/logger";
 
@@ -46,6 +47,7 @@ const apiKeyAuth = (req: Request, res: Response, next: NextFunction): void => {
     // Continue to next middleware
     next();
   } catch (error) {
+    Sentry.captureException(error);
     logger.error("API key authentication error:", error);
     res.status(500).json({
       error: "Authentication error",

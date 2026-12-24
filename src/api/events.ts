@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/node";
 import express, { Request, Response } from "express";
 import supabase from "../services/supabaseClient";
 import logger from "../services/logger";
@@ -445,6 +446,7 @@ router.get("/artist/:edmtrainId", async (req: Request, res: Response) => {
       data,
     });
   } catch (error) {
+    Sentry.captureException(error);
     logger.error({
       msg: "Artist events endpoint error",
       edmtrainId: numericId,
@@ -490,6 +492,7 @@ router.get("/:id/:city", async (req: Request, res: Response) => {
       .order("date", { ascending: true });
 
     if (error) {
+      Sentry.captureException(error);
       logger.error(`Database query failed for ${city}:`, error);
       return res.status(500).json({
         error: "Database error",
@@ -504,6 +507,7 @@ router.get("/:id/:city", async (req: Request, res: Response) => {
         backgroundJobs
           .triggerBackgroundFetch(numericId, city)
           .catch((fetchError) => {
+            Sentry.captureException(fetchError);
             logger.error(`Background fetch failed for ${city}:`, fetchError);
           });
       });
@@ -530,6 +534,7 @@ router.get("/:id/:city", async (req: Request, res: Response) => {
 
     return res.json(response);
   } catch (error) {
+    Sentry.captureException(error);
     logger.error({
       msg: "Events endpoint error",
       error: error instanceof Error ? error.message : String(error),

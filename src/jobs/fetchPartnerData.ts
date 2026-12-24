@@ -20,6 +20,7 @@
  * - Total: ~7-10 queries for 100+ events
  */
 
+import * as Sentry from "@sentry/node";
 import edmTrainService from "../services/edmTrain";
 import ticketmasterService from "../services/ticketmaster";
 import supabase from "../services/supabaseClient";
@@ -51,6 +52,7 @@ const cleanupOldEvents = async (locationId: number): Promise<number> => {
       .lt("date", cutoffDate);
 
     if (fetchError) {
+      Sentry.captureException(fetchError);
       logger.error("Failed to fetch old events for cleanup", {
         error: fetchError.message,
         locationId,
@@ -79,6 +81,7 @@ const cleanupOldEvents = async (locationId: number): Promise<number> => {
       .lt("date", cutoffDate);
 
     if (deleteError) {
+      Sentry.captureException(deleteError);
       logger.error("Failed to delete old events", {
         error: deleteError.message,
         locationId,
@@ -92,6 +95,7 @@ const cleanupOldEvents = async (locationId: number): Promise<number> => {
     );
     return eventCount;
   } catch (error) {
+    Sentry.captureException(error);
     logger.error("Cleanup old events failed", {
       error: error instanceof Error ? error.message : String(error),
       locationId,
@@ -153,6 +157,7 @@ const cleanupOrphanedRecords = async (
       logger.debug("No orphaned artists to clean up");
     }
   } catch (error) {
+    Sentry.captureException(error);
     logger.error("Cleanup orphaned records failed", {
       error: error instanceof Error ? error.message : String(error),
     });
@@ -185,6 +190,7 @@ export const execute = async (
     try {
       await refreshCanonicalVenuesForLocation(cityId);
     } catch (venueError) {
+      Sentry.captureException(venueError);
       logger.error("Canonical venue refresh failed", {
         error:
           venueError instanceof Error ? venueError.message : String(venueError),
@@ -211,6 +217,7 @@ const processSourceUpdate = async (
   cityName: string
 ): Promise<void> => {
   if (result.status === "rejected") {
+    Sentry.captureException(result.reason);
     logger.error(`${source} API failed for ${cityName}:`, result.reason);
     return;
   }

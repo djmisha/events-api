@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/node";
 import express, { Request, Response } from "express";
 import { execute as fetchPartnerData } from "../jobs/fetchPartnerData";
 import logger from "../services/logger";
@@ -72,6 +73,7 @@ router.post("/fetch-partner-data", async (req: Request, res: Response) => {
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
+    Sentry.captureException(error);
     logger.error("Webhook fetch-partner-data error:", {
       error: error instanceof Error ? error.message : "Unknown error",
       stack: error instanceof Error ? error.stack : undefined,
