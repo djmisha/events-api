@@ -940,16 +940,38 @@ const upsertChunks = async (
   supabase: { from: (table: string) => any },
   table: string,
   rows: Array<Record<string, unknown>>,
-  onConflict: string
+  onConflict: string,
+  ignoreDuplicates = false
 ): Promise<void> => {
   for (let offset = 0; offset < rows.length; offset += UPSERT_CHUNK) {
     const chunk = rows.slice(offset, offset + UPSERT_CHUNK);
-    const { error } = await supabase.from(table).upsert(chunk, { onConflict });
+    const { error } = await supabase
+      .from(table)
+      .upsert(chunk, { onConflict, ignoreDuplicates });
     if (error) {
       throw new Error(`${table} upsert failed: ${error.message}`);
     }
   }
 };
+
+const canonicalVenueRow = (
+  cluster: PlannedCanonicalVenue,
+  locationId: number,
+  now: string
+): Record<string, unknown> => ({
+  id: cluster.id,
+  location_id: locationId,
+  slug: cluster.slug,
+  display_name: cluster.displayName,
+  normalized_street: cluster.normalizedStreet,
+  address: cluster.address,
+  city: cluster.city,
+  state: cluster.state,
+  latitude: cluster.latitude,
+  longitude: cluster.longitude,
+  is_placeholder: cluster.isPlaceholder,
+  updated_at: now,
+});
 
 interface PartnerVenueRow {
   id: string;
@@ -1063,33 +1085,62 @@ export const refreshCanonicalVenuesForLocation = async (
 
   const now = new Date().toISOString();
   if (planned.length > 0) {
-    await upsertChunks(
-      supabase,
-      "canonical_venues",
-      planned.map((cluster) => ({
-        id: cluster.id,
-        location_id: locationId,
-        slug: cluster.slug,
-        display_name: cluster.displayName,
-        normalized_street: cluster.normalizedStreet,
-        address: cluster.address,
-        city: cluster.city,
-        state: cluster.state,
-        latitude: cluster.latitude,
-        longitude: cluster.longitude,
-        is_placeholder: cluster.isPlaceholder,
-        updated_at: now,
-      })),
-      "id"
+    const reused = planned.filter((cluster) => cluster.reused);
+    const created = planned.filter((cluster) => !cluster.reused);
+
+    if (reused.length > 0) {
+      await upsertChunks(
+        supabase,
+        "canonical_venues",
+        reused.map((cluster) => canonicalVenueRow(cluster, locationId, now)),
+        "id"
+      );
+    }
+
+    // Concurrent refreshes can allocate the same new slug. Ignore the loser
+    // instead of failing the unique (location_id, slug) constraint.
+    if (created.length > 0) {
+      await upsertChunks(
+        supabase,
+        "canonical_venues",
+        created.map((cluster) => canonicalVenueRow(cluster, locationId, now)),
+        "location_id,slug",
+        true
+      );
+    }
+
+    const storedCanonical = await fetchPaged<{ id: string; slug: string }>(
+      (from, to) => {
+        const query = supabase
+          .from("canonical_venues")
+          .select("id, slug")
+          .eq("location_id", locationId)
+          .order("id", { ascending: true })
+          .range(from, to);
+        return query;
+      }
     );
+    const idBySlug = new Map(
+      storedCanonical.map((row) => [row.slug, row.id] as const)
+    );
+    const resolvedCanonicalIds = planned.map((cluster) => {
+      const storedId = idBySlug.get(cluster.slug);
+      if (!storedId) {
+        throw new Error(
+          `Canonical venue slug ${cluster.slug} missing after upsert for location ${locationId}`
+        );
+      }
+      return { cluster, canonicalVenueId: storedId };
+    });
+
     await upsertChunks(
       supabase,
       "prtnr_venue_canonical_map",
-      planned.flatMap((cluster) => {
+      resolvedCanonicalIds.flatMap(({ cluster, canonicalVenueId }) => {
         const rows = cluster.venueIds.map((venueId) => ({
           venue_id: venueId,
           location_id: locationId,
-          canonical_venue_id: cluster.id,
+          canonical_venue_id: canonicalVenueId,
           updated_at: now,
         }));
         return rows;

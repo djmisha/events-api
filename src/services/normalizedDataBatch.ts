@@ -393,20 +393,45 @@ async function upsertEventsWithRelations(
   // Step 5: Delete old event-artist relationships
   // We recreate these relationships on each upsert to handle artist list changes
   const eventIds = events.map((e) => e.id);
-  await supabase.from("prtnr_event_artists").delete().in("event_id", eventIds);
+  const { error: deleteMappingsError } = await supabase
+    .from("prtnr_event_artists")
+    .delete()
+    .in("event_id", eventIds);
 
-  // Step 6: Insert new event-artist relationships
+  if (deleteMappingsError) {
+    logger.error({
+      msg: "Batch artist mapping delete failed",
+      error: deleteMappingsError.message,
+      code: deleteMappingsError.code,
+      count: eventIds.length,
+    });
+  }
+
+  // Step 6: Write event-artist relationships. Concurrent refreshes can race
+  // after the delete, so ignore rows that another run already inserted.
   if (eventArtistMappings.length > 0) {
+    const uniqueMappings = new Map<
+      string,
+      { event_id: number; artist_id: string; display_order: number }
+    >();
+    eventArtistMappings.forEach((mapping) => {
+      uniqueMappings.set(`${mapping.event_id}:${mapping.artist_id}`, mapping);
+    });
+    const mappingsToWrite = Array.from(uniqueMappings.values());
+
     const { error: mappingsError } = await supabase
       .from("prtnr_event_artists")
-      .insert(eventArtistMappings);
+      .upsert(mappingsToWrite, {
+        onConflict: "event_id,artist_id",
+        ignoreDuplicates: true,
+      });
 
     if (mappingsError) {
       logger.error({
         msg: "Batch artist mapping insert failed",
         error: mappingsError.message,
         code: mappingsError.code,
-        count: eventArtistMappings.length,
+        count: mappingsToWrite.length,
       });
     }
   }
