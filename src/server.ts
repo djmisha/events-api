@@ -1,3 +1,6 @@
+import "./instrument";
+
+import * as Sentry from "@sentry/node";
 import express, { Request, Response, NextFunction } from "express";
 import compression from "compression";
 import cors from "cors";
@@ -107,6 +110,9 @@ app.get("/", (req: Request, res: Response) => {
     authentication: authMethods,
   });
 });
+
+// Sentry captures Express errors before the custom error handler responds.
+Sentry.setupExpressErrorHandler(app);
 
 // Error handling middleware
 app.use((err: Error, req: Request, res: Response) => {

@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/node";
 import logger from "./logger";
 
 // Construct the webhook URL based on environment
@@ -39,6 +40,7 @@ const triggerBackgroundFetch = async (
           cityName,
         }),
       }).catch((error) => {
+        Sentry.captureException(error);
         logger.error(`Webhook trigger failed for ${cityName}:`, error.message);
       });
 

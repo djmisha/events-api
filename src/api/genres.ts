@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/node";
 import express, { Request, Response } from "express";
 import supabase from "../services/supabaseClient";
 import logger from "../services/logger";
@@ -22,6 +23,7 @@ router.get("/", async (req: Request, res: Response) => {
       count: data?.length || 0,
     });
   } catch (error) {
+    Sentry.captureException(error);
     logger.error("Failed to fetch genres:", error);
     res.status(500).json({ error: "Failed to fetch genres" });
   }
@@ -54,6 +56,7 @@ router.get("/:id/events", async (req: Request, res: Response) => {
       count: data?.length || 0,
     });
   } catch (error) {
+    Sentry.captureException(error);
     logger.error("Failed to fetch genre events:", error);
     res.status(500).json({ error: "Failed to fetch genre events" });
   }
@@ -86,6 +89,7 @@ router.get("/stats", async (req: Request, res: Response) => {
 
     res.json(stats);
   } catch (error) {
+    Sentry.captureException(error);
     logger.error("Failed to fetch genre stats:", error);
     res.status(500).json({ error: "Failed to fetch stats" });
   }

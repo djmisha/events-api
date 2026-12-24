@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/node";
 import express, { Request, Response } from "express";
 import supabase from "../services/supabaseClient";
 import logger from "../services/logger";
@@ -43,11 +44,13 @@ router.get("/", async (req: Request, res: Response) => {
     healthCheck.services.database = error ? "ERROR" : "OK";
     if (error) {
       healthCheck.status = "DEGRADED";
+      Sentry.captureException(error);
       logger.error("Database health check failed:", error);
     }
   } catch (error) {
     healthCheck.services.database = "ERROR";
     healthCheck.status = "DEGRADED";
+    Sentry.captureException(error);
     logger.error("Database health check failed:", error);
   }
 
