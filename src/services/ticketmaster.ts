@@ -131,11 +131,17 @@ class TicketmasterService {
         )}&radius=25&unit=miles`
       : `city=${encodeURIComponent(cityName.replace(/-/g, " "))}`;
 
-    return `${this.baseURL}apikey=${this.apiKey}&${place}&sort=date,asc&size=200&page=${page}&startDateTime=${startDateTime}&segmentId=KZFzniwnSyZfZ7v7nJ`;
+    const safePage = Math.min(Math.max(0, page), TicketmasterService.MAX_PAGE);
+
+    return `${this.baseURL}apikey=${this.apiKey}&${place}&sort=date,asc&size=${TicketmasterService.PAGE_SIZE}&page=${safePage}&startDateTime=${startDateTime}&segmentId=KZFzniwnSyZfZ7v7nJ`;
   }
 
+  private static readonly PAGE_SIZE = 200;
+
   /** Deep paging limit: size * page < 1000, size 200, so pages 0..4. */
-  private static readonly MAX_PAGE = 4;
+  private static readonly MAX_PAGE = Math.floor(
+    999 / TicketmasterService.PAGE_SIZE
+  );
 
   async fetchEvents(
     cityId: number,
@@ -183,12 +189,6 @@ class TicketmasterService {
           );
           break;
         }
-      }
-
-      if (totalPages - 1 > TicketmasterService.MAX_PAGE) {
-        logger.warn(
-          `Ticketmaster has ${totalPages} pages for city: ${cityName}; only the first 1000 events are fetched (deep paging limit)`
-        );
       }
 
       // Drop duplicates that can appear when results shift between page requests.
