@@ -308,7 +308,7 @@ const ARTIST_IMAGE_BASE = (
 
 /**
  * Generates a URL for the first artist's image in the artistlist array.
- * The URL format is: {ARTIST_IMAGE_BASE}/{edmtrainArtistId}.webp
+ * The URL format is: {ARTIST_IMAGE_BASE}/{artistId}.webp
  * @param event - The PartnerEvent object containing the artistlist.
  * @returns The generated image URL string or null if no artist is available.
  */
