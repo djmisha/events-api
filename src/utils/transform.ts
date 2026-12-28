@@ -308,14 +308,14 @@ const ARTIST_IMAGE_BASE = (
 
 /**
  * Generates a URL for the first artist's image in the artistlist array.
- * The URL format is: {ARTIST_IMAGE_BASE}/{edmtrainArtistId}.jpg
+ * The URL format is: {ARTIST_IMAGE_BASE}/{edmtrainArtistId}.webp
  * @param event - The PartnerEvent object containing the artistlist.
  * @returns The generated image URL string or null if no artist is available.
  */
 const generateEDMtrainImageURL = (event: PartnerEvent): string | null => {
   if (event.artistList && event.artistList.length > 0) {
     const artistId = event.artistList[0].id;
-    return `${ARTIST_IMAGE_BASE}/${artistId}.jpg`;
+    return `${ARTIST_IMAGE_BASE}/${artistId}.webp`;
   }
   return null;
 };
