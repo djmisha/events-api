@@ -201,7 +201,9 @@ describe("city refresh queue", () => {
     executeImpl = async (cityId, cityName) => {
       executeCalls.push({ cityId, cityName });
       if (cityId === hungCity) {
-        await new Promise(() => undefined);
+        await new Promise(() => {
+          // Never resolves: the queue timeout should fire first.
+        });
       }
     };
 
