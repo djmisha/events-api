@@ -48,7 +48,7 @@ class GenreService {
       .maybeSingle();
 
     if (selectError) {
-      logger.error("Failed to check existing genre:", selectError);
+      logger.error({ err: selectError }, "Failed to check existing genre:");
       throw selectError;
     }
 
@@ -68,7 +68,7 @@ class GenreService {
         .single();
 
       if (updateError) {
-        logger.error("Failed to update genre:", updateError);
+        logger.error({ err: updateError }, "Failed to update genre:");
         throw updateError;
       }
 
@@ -90,7 +90,7 @@ class GenreService {
       .single();
 
     if (insertError) {
-      logger.error("Failed to insert genre:", insertError);
+      logger.error({ err: insertError }, "Failed to insert genre:");
       throw insertError;
     }
 
@@ -118,7 +118,7 @@ class GenreService {
         .maybeSingle();
 
       if (genreError) {
-        logger.error("Error finding genre:", genreError);
+        logger.error({ err: genreError }, "Error finding genre:");
         continue;
       }
 
@@ -145,7 +145,7 @@ class GenreService {
         );
 
       if (mappingError) {
-        logger.error("Failed to map event to genre:", mappingError);
+        logger.error({ err: mappingError }, "Failed to map event to genre:");
         throw mappingError;
       }
     }
@@ -169,7 +169,7 @@ class GenreService {
       .order("classification_primary", { ascending: false });
 
     if (error) {
-      logger.error("Failed to fetch event genres:", error);
+      logger.error({ err: error }, "Failed to fetch event genres:");
       throw error;
     }
 

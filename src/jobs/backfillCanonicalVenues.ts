@@ -62,10 +62,13 @@ const run = async (): Promise<void> => {
       );
     } catch (error) {
       failed += 1;
-      logger.error(`Canonical venue backfill failed for ${label} (${loc.id})`, {
-        error: error instanceof Error ? error.message : String(error),
-        locationId: loc.id,
-      });
+      logger.error(
+        {
+          error: error instanceof Error ? error.message : String(error),
+          locationId: loc.id,
+        },
+        `Canonical venue backfill failed for ${label} (${loc.id})`
+      );
     }
   }
 
@@ -76,8 +79,11 @@ const run = async (): Promise<void> => {
 };
 
 run().catch((error) => {
-  logger.error("Canonical venue backfill failed", {
-    error: error instanceof Error ? error.message : String(error),
-  });
+  logger.error(
+    {
+      error: error instanceof Error ? error.message : String(error),
+    },
+    "Canonical venue backfill failed"
+  );
   process.exit(1);
 });

@@ -11,7 +11,7 @@
     "backfill-venues": "ts-node src/jobs/backfillCanonicalVenues.ts",
     "vercel-build": "tsc",
     "lint": "./scripts/pre-commit.sh",
-    "test": "npm run build && SUPABASE_URL=http://127.0.0.1 SUPABASE_ANON_KEY=test node --test dist/services/__tests__/*.test.js",
+    "test": "npm run build && SUPABASE_URL=http://127.0.0.1 SUPABASE_ANON_KEY=test node --test --test-concurrency=1 dist/services/__tests__/*.test.js",
     "test-build": "npm run build && node dist/server.js",
     "prepare": "husky"
   },

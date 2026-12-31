@@ -9,7 +9,6 @@ import dotenv from "dotenv";
 import eventsRouter from "./api/events";
 import healthRouter from "./api/health";
 import testRouter from "./api/test";
-import webhookRouter from "./api/webhook";
 import genresRouter from "./api/genres";
 import logger from "./services/logger";
 import apiKeyAuth from "./middleware/apiKeyAuth";
@@ -46,9 +45,6 @@ app.get("/favicon.png", (req: Request, res: Response) => {
 app.use("/api/v1/events", apiKeyAuth, eventsRouter);
 app.use("/api/genres", apiKeyAuth, genresRouter);
 
-// Webhook routes (use their own WEBHOOK_SECRET authentication)
-app.use("/api/webhook", webhookRouter);
-
 // Public routes (no API key required)
 app.use("/health", healthRouter);
 
@@ -69,12 +65,6 @@ app.get("/", (req: Request, res: Response) => {
       path: "/api/v1/events/:id/:city",
       authentication: "API Key required",
       example: "/api/v1/events/71/chicago",
-    },
-    webhook: {
-      path: "/api/webhook/fetch-partner-data",
-      authentication: "WEBHOOK_SECRET required",
-      method: "POST",
-      note: "For background processing only",
     },
     health: {
       path: "/health",
@@ -97,7 +87,6 @@ app.get("/", (req: Request, res: Response) => {
       "Query param: ?api_key=YOUR_API_KEY",
       "Bearer token: Authorization: Bearer YOUR_API_KEY",
     ],
-    webhook: ["Header: Authorization: Bearer YOUR_WEBHOOK_SECRET"],
   };
 
   res.json({
@@ -115,10 +104,19 @@ app.get("/", (req: Request, res: Response) => {
 Sentry.setupExpressErrorHandler(app);
 
 // Error handling middleware
-app.use((err: Error, req: Request, res: Response) => {
-  logger.error("Unhandled error:", err);
-  res.status(500).json({
-    error: "Internal server error",
+app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
+  logger.error({ err }, "Unhandled error:");
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+  const rawStatus = (err as Error & { status?: number }).status;
+  const status =
+    typeof rawStatus === "number" && rawStatus >= 400 && rawStatus < 500
+      ? rawStatus
+      : 500;
+  res.status(status).json({
+    error: status === 500 ? "Internal server error" : "Bad request",
     message:
       process.env.NODE_ENV === "development"
         ? err.message

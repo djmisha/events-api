@@ -20,7 +20,7 @@ export const execute = async (): Promise<void> => {
       .select("id");
 
     if (error) {
-      logger.error("Failed to delete past events:", error);
+      logger.error({ err: error }, "Failed to delete past events:");
       throw error;
     }
 
@@ -30,7 +30,7 @@ export const execute = async (): Promise<void> => {
       logger.info("No past events found to delete");
     }
   } catch (error) {
-    logger.error("Cleanup job failed:", error);
+    logger.error({ err: error }, "Cleanup job failed:");
     throw error;
   }
 };

@@ -45,13 +45,13 @@ router.get("/", async (req: Request, res: Response) => {
     if (error) {
       healthCheck.status = "DEGRADED";
       Sentry.captureException(error);
-      logger.error("Database health check failed:", error);
+      logger.error({ err: error }, "Database health check failed:");
     }
   } catch (error) {
     healthCheck.services.database = "ERROR";
     healthCheck.status = "DEGRADED";
     Sentry.captureException(error);
-    logger.error("Database health check failed:", error);
+    logger.error({ err: error }, "Database health check failed:");
   }
 
   const statusCode = healthCheck.status === "OK" ? 200 : 503;

@@ -32,7 +32,7 @@ This is a serverless-ready Express.js API for aggregating event data from multip
 ### Directory Organization
 ```
 /src
-├── /api          - Route handlers (events.ts, webhook.ts, health.ts, test.ts)
+├── /api          - Route handlers (events.ts, health.ts, test.ts)
 ├── /jobs         - Background job logic (fetchPartnerData.ts, cleanup.ts)
 ├── /middleware   - Express middleware (apiKeyAuth.ts)
 ├── /services     - Business logic and external integrations
@@ -45,9 +45,9 @@ This is a serverless-ready Express.js API for aggregating event data from multip
 ### Key Files
 - **`src/server.ts`** - Main Express application setup and configuration
 - **`src/api/events.ts`** - Primary events endpoint (`/api/v1/events/:id/:city`)
-- **`src/api/webhook.ts`** - Webhook for background processing
 - **`src/services/cacheControl.ts`** - Database-driven cache management
-- **`src/services/backgroundJobs.ts`** - Async job execution handler
+- **`src/services/cityRefreshQueue.ts`** - Deduplicated in-process city refresh queue
+- **`src/services/artistBioQueue.ts`** - Separate in-process artist bio lookup queue
 - **`src/jobs/fetchPartnerData.ts`** - Combined data fetching from external APIs
 - **`src/types/index.ts`** - TypeScript type definitions and interfaces
 
@@ -59,7 +59,6 @@ This is a serverless-ready Express.js API for aggregating event data from multip
 - Use **path parameters** for required identifiers: `/api/v1/events/:id/:city`
 - Use **query parameters** for optional filters and pagination
 - **Main endpoint**: `/api/v1/events/:id/:city` (requires API key authentication)
-- **Webhook endpoint**: `/api/webhook/fetch-partner-data` (requires WEBHOOK_SECRET)
 - **Health check**: `/health` (public, no authentication)
 
 ### Request/Response Format
@@ -86,21 +85,21 @@ This is a serverless-ready Express.js API for aggregating event data from multip
 - **No server-side state or memory dependencies** - all state in database
 - **Database-driven cache** using Supabase `cache_control` table (24-hour TTL)
 - **Stateless request handling** - each request is independent
-- **Webhook-based background jobs** for async processing (`/api/webhook/fetch-partner-data`)
-- **Environment detection**: Direct execution in development, webhook calls in production
+- **In-process background jobs** for async city refresh (`src/services/cityRefreshQueue.ts`)
+- **Artist bios** use a separate queue in `src/services/artistBioQueue.ts`
 
 ### Cache Control Flow
 1. Request arrives at `/api/v1/events/:id/:city`
 2. Check `cache_control` table for TTL status
 3. Return current data from `partner_events` table immediately (fast response)
-4. If cache is stale, trigger background refresh via webhook
+4. If cache is stale, queue one in-process background refresh per city
 5. Background job fetches fresh data and updates database
 6. Next request receives updated data
 
 ### Background Processing
-- **Development**: Direct execution via `fetchPartnerData.execute()`
-- **Production**: HTTP POST to `/api/webhook/fetch-partner-data` with Bearer token
-- Use `src/services/backgroundJobs.js` for environment-aware execution
+- Stale city requests call `enqueueCityRefresh()` from `src/services/cityRefreshQueue.ts`
+- The queue deduplicates by city ID, runs one refresh at a time, and waits 30 minutes after a failure
+- Keep this queue separate from the artist bios queue in `src/services/artistBioQueue.ts`
 - All background jobs must be **idempotent** (safe to run multiple times)
 
 ## Dependencies and Internal Libraries
@@ -167,11 +166,6 @@ interface ErrorResponse {
   - Bearer token: `Authorization: Bearer YOUR_API_KEY`
 - Valid keys defined in **`API_KEYS`** environment variable (comma-separated)
 
-### Webhook Authentication
-- Webhook endpoint uses **`WEBHOOK_SECRET`** for Bearer token authentication
-- Format: `Authorization: Bearer YOUR_WEBHOOK_SECRET`
-- Validate token before processing webhook requests
-
 ### Security Guidelines
 - **Never log sensitive data**: API keys, secrets, tokens, passwords
 - **Never commit secrets** to source code - use environment variables
@@ -224,7 +218,6 @@ TICKETMASTER_SECRET=your-secret
 
 # Authentication
 API_KEYS=key1,key2,key3  # Comma-separated
-WEBHOOK_SECRET=your-secure-random-string
 
 # Application
 NODE_ENV=production|development
@@ -311,7 +304,7 @@ try {
   const response = await axios.get<ResponseType>(url, { params, headers });
   return response.data;
 } catch (error) {
-  logger.error("API call failed:", { url, error: error.message });
+  logger.error({ url, error: error.message }, "API call failed:");
   throw error;
 }
 ```
@@ -326,19 +319,16 @@ const { data, error } = await supabase
   .upsert(events, { onConflict: "id" });
 
 if (error) {
-  logger.error("Database upsert failed:", error);
+  logger.error({ err: error }, "Database upsert failed:");
   throw error;
 }
 ```
 
 ### Triggering Background Jobs
 ```typescript
-import backgroundJobs from "./services/backgroundJobs";
+import { enqueueCityRefresh } from "./services/cityRefreshQueue";
 
-await backgroundJobs.triggerFetchPartnerData({
-  cityId: id,
-  cityName: city,
-});
+enqueueCityRefresh(id, city);
 ```
 
 ### Type Guards for Runtime Validation
@@ -358,7 +348,7 @@ function isPartnerEvent(obj: unknown): obj is PartnerEvent {
 
 - This project follows **RESTful conventions** strictly
 - Always consider **serverless constraints** when adding features
-- **Optimize for fast responses** - defer heavy processing to webhooks
+- **Optimize for fast responses** - defer heavy processing to the in-process city refresh queue
 - Test endpoints in both **development and production modes**
-- Keep **webhook payloads small** for reliability
+- Keep the city refresh queue separate from the artist bios queue
 - Document new environment variables in README.md and `.env.example`

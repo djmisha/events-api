@@ -24,7 +24,7 @@ router.get("/", async (req: Request, res: Response) => {
     });
   } catch (error) {
     Sentry.captureException(error);
-    logger.error("Failed to fetch genres:", error);
+    logger.error({ err: error }, "Failed to fetch genres:");
     res.status(500).json({ error: "Failed to fetch genres" });
   }
 });
@@ -57,7 +57,7 @@ router.get("/:id/events", async (req: Request, res: Response) => {
     });
   } catch (error) {
     Sentry.captureException(error);
-    logger.error("Failed to fetch genre events:", error);
+    logger.error({ err: error }, "Failed to fetch genre events:");
     res.status(500).json({ error: "Failed to fetch genre events" });
   }
 });
@@ -90,7 +90,7 @@ router.get("/stats", async (req: Request, res: Response) => {
     res.json(stats);
   } catch (error) {
     Sentry.captureException(error);
-    logger.error("Failed to fetch genre stats:", error);
+    logger.error({ err: error }, "Failed to fetch genre stats:");
     res.status(500).json({ error: "Failed to fetch stats" });
   }
 });

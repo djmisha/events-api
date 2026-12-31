@@ -9,7 +9,7 @@ This system provides a TypeScript Express.js API to serve event data stored in a
 - Each request checks a **cache control table** for data freshness (6-hour TTL)
 - If data is stale, the system:
   - Returns current database data immediately (fast response)
-  - Triggers **webhook-based background fetch** for fresh data
+  - Queues an **in-process background refresh** for fresh data
   - Subsequent requests receive updated data from the database
 
 **Key Benefits**: Fully stateless, serverless-ready, fast responses, scalable across instances, type-safe with TypeScript.
@@ -19,14 +19,14 @@ This system provides a TypeScript Express.js API to serve event data stored in a
 - **TypeScript Express.js API** – Serves `/api/v1/events/:id/:city`, manages cache control
 - **Cache Control Service** – Database-driven TTL management via Supabase table
 - **Supabase (PostgreSQL)** – Persistent storage for events and cache metadata
-- **Webhook System** – Serverless-compatible background processing
+- **City Refresh Queue** – Deduplicated in-process background refresh
 - **External APIs** – EDM Train and Ticketmaster as data providers
 
 ## Features
 
 - 🚀 **Serverless-ready** - Compatible with Vercel, AWS Lambda, etc.
 - ⚡ **Fast responses** - Always returns current data immediately
-- 🔄 **Background refresh** - Webhook-based async data updates
+- 🔄 **Background refresh** - In-process async data updates
 - 🗄️ **Database-driven cache** - No server-side memory dependencies
 - 🧹 **Manual cleanup** - Remove expired events via npm script
 - 📊 **Health monitoring** - Database connectivity checks
@@ -96,7 +96,6 @@ See `FRESH_SETUP.md` for detailed setup instructions.
    EDM_TRAIN_CLIENT_ID=your-client-id
    TICKETMASTER_API_KEY=your-api-key
    TICKETMASTER_SECRET=your-secret
-   WEBHOOK_SECRET=your-secure-random-string
    API_KEYS=your-api-key-for-authentication
    ```
 
@@ -161,7 +160,6 @@ The project is configured for seamless TypeScript deployment on Vercel:
    - `SUPABASE_URL`
    - `SUPABASE_SERVICE_KEY`
    - `API_KEYS`
-   - `WEBHOOK_SECRET`
    - `EDM_TRAIN_CLIENT_ID`
    - `TICKETMASTER_API_KEY`
 
@@ -200,7 +198,6 @@ This compiles TypeScript and runs the production server.
 ├── /src                        # TypeScript source files
 │   ├── /api
 │   │   ├── events.ts          # Main events endpoint
-│   │   ├── webhook.ts         # Webhook endpoints
 │   │   ├── health.ts          # Health check
 │   │   └── test.ts            # Test endpoints (dev only)
 │   ├── /jobs
@@ -211,7 +208,7 @@ This compiles TypeScript and runs the production server.
 │   │   ├── ticketmaster.ts    # Ticketmaster API client
 │   │   ├── supabaseClient.ts  # Supabase helper
 │   │   ├── cacheControl.ts    # Database cache management
-│   │   ├── backgroundJobs.ts  # Webhook/direct execution handler
+│   │   ├── cityRefreshQueue.ts # Deduplicated in-process city refresh
 │   │   └── logger.ts          # Logging utility
 │   ├── /middleware
 │   │   └── apiKeyAuth.ts      # API key authentication
@@ -246,9 +243,6 @@ TICKETMASTER_SECRET=your-secret
 
 # Authentication
 API_KEYS=comma,separated,api,keys
-
-# Webhook Security
-WEBHOOK_SECRET=your-secure-random-string
 
 # Application
 NODE_ENV=production
