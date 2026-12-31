@@ -5,6 +5,7 @@ import logger from "./logger";
 const MAX_QUEUE_SIZE = 150;
 const FAILURE_BACKOFF_MS = 30 * 60 * 1000;
 const MAX_BACKOFF_ENTRIES = 1000;
+const REFRESH_TIMEOUT_MS = 5 * 60 * 1000;
 
 interface RefreshJob {
   cityId: number;
@@ -44,12 +45,44 @@ export function enqueueCityRefresh(cityId: number, cityName: string): void {
   }
 }
 
+async function executeWithTimeout(
+  cityId: number,
+  cityName: string
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new Error(
+          `City refresh timed out after ${REFRESH_TIMEOUT_MS}ms for ${cityName} (ID: ${cityId})`
+        )
+      );
+    }, REFRESH_TIMEOUT_MS);
+  });
+
+  const job = execute(cityId, cityName);
+  // The hung refresh cannot be cancelled; ignore a late settle so it cannot
+  // become an unhandled rejection or re-enter the worker.
+  job.then(
+    () => undefined,
+    () => undefined
+  );
+
+  try {
+    await Promise.race([job, timeout]);
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 async function drain(): Promise<void> {
   try {
     while (queue.length > 0) {
       const job = queue.shift()!;
       try {
-        await execute(job.cityId, job.cityName);
+        await executeWithTimeout(job.cityId, job.cityName);
       } catch (error) {
         const now = Date.now();
         retryAfter.forEach((until, id) => {
