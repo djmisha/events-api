@@ -180,12 +180,12 @@ class TicketmasterService {
         } catch (pageError) {
           // Keep what earlier pages returned; the refresh still updates those rows.
           logger.warn(
-            `Ticketmaster page ${page} failed for city: ${cityName}; keeping ${collected.length} events`,
             {
               status: axios.isAxiosError(pageError)
                 ? pageError.response?.status
                 : undefined,
-            }
+            },
+            `Ticketmaster page ${page} failed for city: ${cityName}; keeping ${collected.length} events`
           );
           break;
         }
@@ -209,15 +209,20 @@ class TicketmasterService {
 
       return [];
     } catch (error) {
-      logger.error(`Ticketmaster API error for city: ${cityName}`, {
-        message: error instanceof Error ? error.message : "Unknown error",
-        status: axios.isAxiosError(error) ? error.response?.status : undefined,
-        statusText: axios.isAxiosError(error)
-          ? error.response?.statusText
-          : undefined,
-        data: axios.isAxiosError(error) ? error.response?.data : undefined,
-        url: requestUrl.replace(/apikey=[^&]*/, "apikey=REDACTED"),
-      });
+      logger.error(
+        {
+          message: error instanceof Error ? error.message : "Unknown error",
+          status: axios.isAxiosError(error)
+            ? error.response?.status
+            : undefined,
+          statusText: axios.isAxiosError(error)
+            ? error.response?.statusText
+            : undefined,
+          data: axios.isAxiosError(error) ? error.response?.data : undefined,
+          url: requestUrl.replace(/apikey=[^&]*/, "apikey=REDACTED"),
+        },
+        `Ticketmaster API error for city: ${cityName}`
+      );
       throw error;
     }
   }

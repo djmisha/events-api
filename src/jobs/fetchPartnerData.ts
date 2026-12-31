@@ -53,11 +53,10 @@ const cleanupOldEvents = async (locationId: number): Promise<number> => {
 
     if (fetchError) {
       Sentry.captureException(fetchError);
-      logger.error("Failed to fetch old events for cleanup", {
-        error: fetchError.message,
-        locationId,
-        cutoffDate,
-      });
+      logger.error(
+        { error: fetchError.message, locationId, cutoffDate },
+        "Failed to fetch old events for cleanup"
+      );
       return 0; // Don't throw - cleanup failure shouldn't break the entire job
     }
 
@@ -82,11 +81,14 @@ const cleanupOldEvents = async (locationId: number): Promise<number> => {
 
     if (deleteError) {
       Sentry.captureException(deleteError);
-      logger.error("Failed to delete old events", {
-        error: deleteError.message,
-        locationId,
-        count: eventCount,
-      });
+      logger.error(
+        {
+          error: deleteError.message,
+          locationId,
+          count: eventCount,
+        },
+        "Failed to delete old events"
+      );
       return 0;
     }
 
@@ -96,10 +98,13 @@ const cleanupOldEvents = async (locationId: number): Promise<number> => {
     return eventCount;
   } catch (error) {
     Sentry.captureException(error);
-    logger.error("Cleanup old events failed", {
-      error: error instanceof Error ? error.message : String(error),
-      locationId,
-    });
+    logger.error(
+      {
+        error: error instanceof Error ? error.message : String(error),
+        locationId,
+      },
+      "Cleanup old events failed"
+    );
     return 0; // Don't throw - cleanup failure shouldn't break the entire job
   }
 };
@@ -158,9 +163,12 @@ const cleanupOrphanedRecords = async (
     }
   } catch (error) {
     Sentry.captureException(error);
-    logger.error("Cleanup orphaned records failed", {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    logger.error(
+      {
+        error: error instanceof Error ? error.message : String(error),
+      },
+      "Cleanup orphaned records failed"
+    );
     // Don't throw - cleanup failure shouldn't break the entire job
   }
 };
@@ -191,21 +199,34 @@ export const execute = async (
       await refreshCanonicalVenuesForLocation(cityId);
     } catch (venueError) {
       Sentry.captureException(venueError);
-      logger.error("Canonical venue refresh failed", {
-        error:
-          venueError instanceof Error ? venueError.message : String(venueError),
-        cityId,
-        cityName,
-      });
+      logger.error(
+        {
+          error:
+            venueError instanceof Error
+              ? venueError.message
+              : String(venueError),
+          cityId,
+          cityName,
+        },
+        "Canonical venue refresh failed"
+      );
     }
 
+    if (results[0].status === "rejected" && results[1].status === "rejected") {
+      throw new Error(
+        `Both partner APIs failed for ${cityName} (ID: ${cityId})`
+      );
+    }
     await cacheControl.updateCacheTimestamp(cityId);
     logger.info(`Completed data fetch for ${cityName} (ID: ${cityId})`);
   } catch (error) {
-    logger.error(`Data fetch failed for ${cityName} (ID: ${cityId})`, {
-      error: error instanceof Error ? error.message : String(error),
-      cityId,
-    });
+    logger.error(
+      {
+        error: error instanceof Error ? error.message : String(error),
+        cityId,
+      },
+      `Data fetch failed for ${cityName} (ID: ${cityId})`
+    );
     throw error;
   }
 };
@@ -218,7 +239,10 @@ const processSourceUpdate = async (
 ): Promise<void> => {
   if (result.status === "rejected") {
     Sentry.captureException(result.reason);
-    logger.error(`${source} API failed for ${cityName}:`, result.reason);
+    logger.error(
+      { err: result.reason },
+      `${source} API failed for ${cityName}:`
+    );
     return;
   }
 
@@ -314,10 +338,13 @@ const assignGenresToEdmTrainEvents = async (
       .in("normalized_name", ["dance-electronic", "pop"]);
 
     if (fetchError) {
-      logger.error("Failed to fetch EDM genres", {
-        error: fetchError.message,
-        code: fetchError.code,
-      });
+      logger.error(
+        {
+          error: fetchError.message,
+          code: fetchError.code,
+        },
+        "Failed to fetch EDM genres"
+      );
       throw fetchError;
     }
 
@@ -356,11 +383,14 @@ const assignGenresToEdmTrainEvents = async (
       .upsert(eventGenreMappings, { onConflict: "event_id,genre_id" });
 
     if (assignError) {
-      logger.error("Failed to assign EDM Train genres in batch", {
-        error: assignError.message,
-        code: assignError.code,
-        count: eventGenreMappings.length,
-      });
+      logger.error(
+        {
+          error: assignError.message,
+          code: assignError.code,
+          count: eventGenreMappings.length,
+        },
+        "Failed to assign EDM Train genres in batch"
+      );
       throw assignError;
     }
 
@@ -368,9 +398,12 @@ const assignGenresToEdmTrainEvents = async (
       `Assigned genres to ${eventGenreMappings.length} EDM Train events`
     );
   } catch (error) {
-    logger.error("Failed to assign genres to EDM Train events", {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    logger.error(
+      {
+        error: error instanceof Error ? error.message : String(error),
+      },
+      "Failed to assign genres to EDM Train events"
+    );
     throw error;
   }
 };
@@ -443,7 +476,7 @@ const assignGenresToTicketmasterEvents = async (
       .in("normalized_name", Array.from(genreMap.keys()));
 
     if (fetchError) {
-      logger.error("Failed to fetch existing genres", fetchError);
+      logger.error({ err: fetchError }, "Failed to fetch existing genres");
       throw fetchError;
     }
 
@@ -472,11 +505,14 @@ const assignGenresToTicketmasterEvents = async (
         .select("id, normalized_name");
 
       if (createError) {
-        logger.error("Failed to create genres in batch", {
-          error: createError.message,
-          code: createError.code,
-          count: missingGenres.length,
-        });
+        logger.error(
+          {
+            error: createError.message,
+            code: createError.code,
+            count: missingGenres.length,
+          },
+          "Failed to create genres in batch"
+        );
         throw createError;
       }
 
@@ -525,11 +561,14 @@ const assignGenresToTicketmasterEvents = async (
         .upsert(eventGenreMappings, { onConflict: "event_id,genre_id" });
 
       if (assignError) {
-        logger.error("Failed to assign genres in batch", {
-          error: assignError.message,
-          code: assignError.code,
-          count: eventGenreMappings.length,
-        });
+        logger.error(
+          {
+            error: assignError.message,
+            code: assignError.code,
+            count: eventGenreMappings.length,
+          },
+          "Failed to assign genres in batch"
+        );
         throw assignError;
       }
 
@@ -538,9 +577,12 @@ const assignGenresToTicketmasterEvents = async (
       );
     }
   } catch (error) {
-    logger.error("Failed to assign genres to Ticketmaster events", {
-      error: error instanceof Error ? error.message : String(error),
-    });
+    logger.error(
+      {
+        error: error instanceof Error ? error.message : String(error),
+      },
+      "Failed to assign genres to Ticketmaster events"
+    );
     throw error;
   }
 };

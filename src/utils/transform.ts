@@ -27,13 +27,16 @@ const extractTimeFromTimestamp = (timeValue: string | null): string | null => {
     }
 
     // Invalid format
-    logger.warn("Invalid time format received", { timeValue });
+    logger.warn({ timeValue }, "Invalid time format received");
     return null;
   } catch (error) {
-    logger.error("Error extracting time from timestamp", {
-      timeValue,
-      error: error instanceof Error ? error.message : String(error),
-    });
+    logger.error(
+      {
+        timeValue,
+        error: error instanceof Error ? error.message : String(error),
+      },
+      "Error extracting time from timestamp"
+    );
     return null;
   }
 };
@@ -98,7 +101,7 @@ const normalizeEdmTrainEvents = (
           createddate: new Date().toISOString(),
         };
       } catch (error) {
-        logger.error("Error transforming EDM Train event:", error);
+        logger.error({ err: error }, "Error transforming EDM Train event:");
         return null;
       }
     })
@@ -293,7 +296,7 @@ const normalizeTicketmasterEvents = (
           classifications: event.classifications || null,
         };
       } catch (error) {
-        logger.error("Error transforming Ticketmaster event:", error);
+        logger.error({ err: error }, "Error transforming Ticketmaster event:");
         return null;
       }
     })

@@ -17,7 +17,7 @@ const ensureCacheEntry = async (locationId: number): Promise<void> => {
     .maybeSingle();
 
   if (error) {
-    logger.error("Cache initialization error:", error);
+    logger.error({ err: error }, "Cache initialization error:");
     return;
   }
 
@@ -30,7 +30,7 @@ const ensureCacheEntry = async (locationId: number): Promise<void> => {
     });
 
     if (insertError) {
-      logger.error("Cache entry creation error:", insertError);
+      logger.error({ err: insertError }, "Cache entry creation error:");
     }
   }
 };
@@ -50,7 +50,7 @@ const getCacheStatus = async (
     .single();
 
   if (error) {
-    logger.error("Cache status check error:", error);
+    logger.error({ err: error }, "Cache status check error:");
     return "stale"; // Default to stale on error
   }
 
@@ -76,7 +76,7 @@ const updateCacheTimestamp = async (locationId: number): Promise<void> => {
     .eq("location_id", locationId);
 
   if (error) {
-    logger.error("Cache timestamp update error:", error);
+    logger.error({ err: error }, "Cache timestamp update error:");
   }
 };
 

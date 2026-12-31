@@ -3,7 +3,7 @@ import express, { Request, Response } from "express";
 import supabase from "../services/supabaseClient";
 import logger from "../services/logger";
 import cacheControl from "../services/cacheControl";
-import backgroundJobs from "../services/backgroundJobs";
+import { enqueueCityRefresh } from "../services/cityRefreshQueue";
 import { resolveArtistBioForResponse } from "../services/artistBioQueue";
 import {
   ApiResponse,
@@ -510,24 +510,16 @@ router.get("/:id/:city", async (req: Request, res: Response) => {
 
     if (error) {
       Sentry.captureException(error);
-      logger.error(`Database query failed for ${city}:`, error);
+      logger.error({ err: error }, `Database query failed for ${city}:`);
       return res.status(500).json({
         error: "Database error",
         message: "Failed to fetch events from database",
       });
     }
 
-    // If cache is stale, trigger background refresh
+    // If cache is stale, queue one background refresh per city
     if (cacheStatus === "stale") {
-      logger.info(`Triggering background refresh for ${city} (${numericId})`);
-      setImmediate(() => {
-        backgroundJobs
-          .triggerBackgroundFetch(numericId, city)
-          .catch((fetchError) => {
-            Sentry.captureException(fetchError);
-            logger.error(`Background fetch failed for ${city}:`, fetchError);
-          });
-      });
+      enqueueCityRefresh(numericId, city);
     }
 
     // Keep events that have no artist links (club nights, festivals), but drop

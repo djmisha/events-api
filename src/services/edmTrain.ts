@@ -44,7 +44,7 @@ class EdmTrainService {
 
     try {
       const url = `${this.baseURL}${cityId}&client=${this.apiKey}`;
-      const response = await axios.get(url);
+      const response = await axios.get(url, { timeout: 15000 });
 
       if (response.data && response.data.data) {
         logger.info(
@@ -56,7 +56,6 @@ class EdmTrainService {
       return [];
     } catch (error) {
       logger.error(
-        `EDM Train API error for city: ${cityName} (ID: ${cityId})`,
         {
           message: error instanceof Error ? error.message : "Unknown error",
           status: axios.isAxiosError(error)
@@ -65,7 +64,8 @@ class EdmTrainService {
           statusText: axios.isAxiosError(error)
             ? error.response?.statusText
             : undefined,
-        }
+        },
+        `EDM Train API error for city: ${cityName} (ID: ${cityId})`
       );
       throw error;
     }

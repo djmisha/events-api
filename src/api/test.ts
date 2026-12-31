@@ -50,7 +50,7 @@ router.get("/edmtrain/:id/:city", async (req: Request, res: Response) => {
     });
   } catch (error) {
     Sentry.captureException(error);
-    logger.error("EDM Train test endpoint error:", error);
+    logger.error({ err: error }, "EDM Train test endpoint error:");
     res.status(500).json({
       error: "EDM Train API error",
       message: error instanceof Error ? error.message : "Unknown error",
@@ -104,7 +104,7 @@ router.get("/ticketmaster/:id/:city", async (req: Request, res: Response) => {
     });
   } catch (error) {
     Sentry.captureException(error);
-    logger.error("Ticketmaster test endpoint error:", error);
+    logger.error({ err: error }, "Ticketmaster test endpoint error:");
     res.status(500).json({
       error: "Ticketmaster API error",
       message: error instanceof Error ? error.message : "Unknown error",
@@ -180,7 +180,7 @@ router.get("/combined/:id/:city", async (req: Request, res: Response) => {
     });
   } catch (error) {
     Sentry.captureException(error);
-    logger.error("Combined test endpoint error:", error);
+    logger.error({ err: error }, "Combined test endpoint error:");
     res.status(500).json({
       error: "Combined API error",
       message: error instanceof Error ? error.message : "Unknown error",

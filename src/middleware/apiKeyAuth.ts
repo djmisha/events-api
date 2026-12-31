@@ -48,7 +48,7 @@ const apiKeyAuth = (req: Request, res: Response, next: NextFunction): void => {
     next();
   } catch (error) {
     Sentry.captureException(error);
-    logger.error("API key authentication error:", error);
+    logger.error({ err: error }, "API key authentication error:");
     res.status(500).json({
       error: "Authentication error",
       message: "An error occurred during authentication",
