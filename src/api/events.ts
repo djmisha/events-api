@@ -4,7 +4,13 @@ import supabase from "../services/supabaseClient";
 import logger from "../services/logger";
 import cacheControl from "../services/cacheControl";
 import backgroundJobs from "../services/backgroundJobs";
-import { ApiResponse, CanonicalVenueInfo, EventWithGenres } from "../types";
+import { resolveArtistBioForResponse } from "../services/artistBioQueue";
+import {
+  ApiResponse,
+  ArtistBioResponse,
+  CanonicalVenueInfo,
+  EventWithGenres,
+} from "../types";
 import {
   cityNameForLocationId,
   dedupeArtistEvents,
@@ -335,6 +341,7 @@ router.get("/artist/:edmtrainId", async (req: Request, res: Response) => {
     id: numericId,
     count: 0,
     data: [],
+    bio: null as ArtistBioResponse | null,
   };
 
   try {
@@ -439,11 +446,21 @@ router.get("/artist/:edmtrainId", async (req: Request, res: Response) => {
     const data = sortEventsByDate(
       reconcileArtistEventsWithCityLists(deduped, cityLists)
     );
+
+    // Bio lookup is best-effort: missing table / read / enqueue failures
+    // return bio: null and never fail or delay Wikipedia work on this path.
+    const bio = await resolveArtistBioForResponse(
+      numericId,
+      artist.name,
+      data.length
+    );
+
     return res.json({
       source: "database",
       id: numericId,
       count: data.length,
       data,
+      bio,
     });
   } catch (error) {
     Sentry.captureException(error);

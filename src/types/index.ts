@@ -184,3 +184,22 @@ export interface BatchUpsertResult {
   success: number;
   failed: number;
 }
+
+export interface ArtistBioResponse {
+  excerpt: string;
+  title: string;
+  sourceUrl: string;
+  license: string;
+}
+
+export interface ArtistBioRow {
+  edmtrain_id: number;
+  artist_name: string;
+  status: "matched" | "no_match";
+  title: string | null;
+  excerpt: string | null;
+  source_url: string | null;
+  license: string;
+  fetched_at: string;
+  updated_at: string;
+}
