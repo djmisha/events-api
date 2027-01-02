@@ -53,6 +53,49 @@ function generateExternalId(
   return `${source}:${originalId}`;
 }
 
+/** Keep `.in()` query strings well below the ~25k URL length that returned HTTP 400. */
+const LOOKUP_CHUNK = 100;
+
+/**
+ * Look up internal ids for a list of external ids, in bounded chunks.
+ * Chunks run sequentially so a large city refresh cannot fan out.
+ * Throws when a lookup fails so callers do not treat a failed read as "no rows".
+ */
+async function lookupExternalIds(
+  table: "prtnr_artists" | "prtnr_venues",
+  externalIds: Array<string | null>
+): Promise<Map<string, string>> {
+  const ids = [
+    ...new Set(externalIds.filter((id): id is string => Boolean(id))),
+  ];
+  const found = new Map<string, string>();
+
+  for (let i = 0; i < ids.length; i += LOOKUP_CHUNK) {
+    const chunk = ids.slice(i, i + LOOKUP_CHUNK);
+    const { data, error } = await supabase
+      .from(table)
+      .select("id, external_id")
+      .in("external_id", chunk)
+      .limit(chunk.length);
+
+    if (error) {
+      logger.error(
+        { err: error, table, count: chunk.length },
+        "External id lookup failed"
+      );
+      throw error;
+    }
+
+    data?.forEach((row) => {
+      if (row.external_id && row.id) {
+        found.set(row.external_id, row.id);
+      }
+    });
+  }
+
+  return found;
+}
+
 /**
  * Batch upsert venues into the prtnr_venues table
  *
@@ -99,14 +142,7 @@ async function batchUpsertVenues(
   const externalIds = venueRecords.map((v) => v.external_id);
 
   // Fetch existing venues to avoid re-inserting duplicates
-  const { data: existing } = await supabase
-    .from("prtnr_venues")
-    .select("id, external_id")
-    .in("external_id", externalIds);
-
-  // Build a map of external_id -> database UUID for existing venues
-  const existingMap = new Map<string, string>();
-  existing?.forEach((v) => existingMap.set(v.external_id, v.id));
+  const existingMap = await lookupExternalIds("prtnr_venues", externalIds);
 
   // Filter out venues that already exist in the database
   const newVenues = venueRecords.filter(
@@ -123,11 +159,8 @@ async function batchUpsertVenues(
     if (error && error.code === "23505") {
       // Race condition: Another process inserted the same venue(s)
       // Refetch all venues to get the complete mapping
-      const { data: refetch } = await supabase
-        .from("prtnr_venues")
-        .select("id, external_id")
-        .in("external_id", externalIds);
-      refetch?.forEach((v) => existingMap.set(v.external_id, v.id));
+      const refetch = await lookupExternalIds("prtnr_venues", externalIds);
+      refetch.forEach((id, externalId) => existingMap.set(externalId, id));
       logger.warn(
         `Race condition detected inserting venues, refetched successfully`
       );
@@ -185,14 +218,7 @@ async function batchUpsertArtists(
   const externalIds = artistRecords.map((a) => a.external_id);
 
   // Fetch existing artists to avoid re-inserting duplicates
-  const { data: existing } = await supabase
-    .from("prtnr_artists")
-    .select("id, external_id")
-    .in("external_id", externalIds);
-
-  // Build a map of external_id -> database UUID for existing artists
-  const existingMap = new Map<string, string>();
-  existing?.forEach((a) => existingMap.set(a.external_id, a.id));
+  const existingMap = await lookupExternalIds("prtnr_artists", externalIds);
 
   // Filter out artists that already exist in the database
   const newArtists = artistRecords.filter(
@@ -209,11 +235,8 @@ async function batchUpsertArtists(
     if (error && error.code === "23505") {
       // Race condition: Another process inserted the same artist(s)
       // Refetch all artists to get the complete mapping
-      const { data: refetch } = await supabase
-        .from("prtnr_artists")
-        .select("id, external_id")
-        .in("external_id", externalIds);
-      refetch?.forEach((a) => existingMap.set(a.external_id, a.id));
+      const refetch = await lookupExternalIds("prtnr_artists", externalIds);
+      refetch.forEach((id, externalId) => existingMap.set(externalId, id));
       logger.warn(
         `Race condition detected inserting artists, refetched successfully`
       );
@@ -388,6 +411,28 @@ async function upsertEventsWithRelations(
       count: eventDataList.length,
     });
     return { success: 0, failed: events.length };
+  }
+
+  // If the batch had artists but none resolved, keep the existing links.
+  // A failed lookup now throws before this point; this covers insert failures
+  // that leave the artist id map empty.
+  let expectedArtistLinks = false;
+  for (let i = 0; i < events.length; i += 1) {
+    const artistlist = events[i].artistlist || [];
+    for (let j = 0; j < artistlist.length; j += 1) {
+      if (artistlist[j]?.id) {
+        expectedArtistLinks = true;
+        break;
+      }
+    }
+    if (expectedArtistLinks) break;
+  }
+  if (expectedArtistLinks && eventArtistMappings.length === 0) {
+    logger.error(
+      { source, count: events.length },
+      "Skipping artist mapping rewrite because no artist ids resolved"
+    );
+    return { success: events.length, failed: 0 };
   }
 
   // Step 5: Delete old event-artist relationships
