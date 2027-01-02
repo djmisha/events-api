@@ -240,10 +240,113 @@ const findTicketmasterArtistIds = async (
 };
 
 const PAGE_SIZE = 1000;
+// Safety cap: 5 pages. The largest city today is about 1,521 upcoming rows.
+const MAX_CITY_ROWS = 5000;
 
 const isVisibleEvent = (event: any): boolean => {
   const hasArtists = (event.prtnr_event_artists?.length ?? 0) > 0;
   return hasArtists || !!event.name?.trim();
+};
+
+type CityRowsClient = {
+  from: (table: string) => any;
+};
+
+type CityRowsResult = {
+  rows: any[];
+  error: any;
+  capped: boolean;
+  pages: number;
+};
+
+/**
+ * Load every upcoming city row. PostgREST returns at most 1,000 rows per
+ * request, so page sequentially with a total order (date, then id).
+ */
+export const loadAllCityRows = async (
+  locationId: number,
+  city?: string,
+  client: CityRowsClient = supabase
+): Promise<CityRowsResult> => {
+  const rows: any[] = [];
+  let pages = 0;
+  for (let from = 0; from < MAX_CITY_ROWS; from += PAGE_SIZE) {
+    const { data, error } = await client
+      .from("prtnr_events")
+      .select(EVENT_SELECT)
+      .eq("location_id", locationId)
+      .gte("date", yesterdayUTC()) // Include events from yesterday onwards
+      .order("date", { ascending: true })
+      .order("id", { ascending: true }) // total order so pages never skip or repeat rows
+      .range(from, from + PAGE_SIZE - 1);
+    pages += 1;
+    if (error) {
+      return {
+        rows,
+        error,
+        capped: false,
+        pages,
+      };
+    }
+    const page = data || [];
+    rows.push(...page);
+    if (page.length < PAGE_SIZE) {
+      return {
+        rows,
+        error: null,
+        capped: false,
+        pages,
+      };
+    }
+  }
+  logger.warn(
+    { locationId, city, cap: MAX_CITY_ROWS },
+    "City events hit the paging safety cap; response is truncated"
+  );
+  return {
+    rows,
+    error: null,
+    capped: true,
+    pages,
+  };
+};
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const dropNullish = (value: unknown): unknown => {
+  if (value === null || value === undefined) return undefined;
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => dropNullish(item))
+      .filter((item) => item !== undefined);
+  }
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    Object.entries(value).forEach(([key, nested]) => {
+      const cleaned = dropNullish(nested);
+      if (cleaned !== undefined) out[key] = cleaned;
+    });
+    return out;
+  }
+  return value;
+};
+
+/**
+ * City-route payload trim. Keep every field the website reads; drop nulls,
+ * venue.id, and livestreamind when false. Empty strings stay.
+ */
+export const trimCityEvent = (event: EventWithGenres): EventWithGenres => {
+  const trimmed = dropNullish(event) as Record<string, unknown>;
+  if (trimmed.venue && isPlainObject(trimmed.venue)) {
+    const { id: _venueId, ...venueWithoutId } = trimmed.venue;
+    trimmed.venue = venueWithoutId;
+  }
+  if (trimmed.livestreamind === false) {
+    delete trimmed.livestreamind;
+  }
+  return trimmed as unknown as EventWithGenres;
 };
 
 type CityDatePair = { locationId: number; date: string };
@@ -500,13 +603,9 @@ router.get("/:id/:city", async (req: Request, res: Response) => {
     // Check cache status
     const cacheStatus = await cacheControl.getCacheStatus(numericId);
 
-    // Always fetch current data from database first with joins for genres, venues, and artists
-    const { data: events, error } = await supabase
-      .from("prtnr_events")
-      .select(EVENT_SELECT)
-      .eq("location_id", numericId)
-      .gte("date", yesterdayUTC()) // Include events from yesterday onwards
-      .order("date", { ascending: true });
+    // Always fetch current data from database first with joins for genres, venues, and artists.
+    // PostgREST returns at most 1,000 rows per request, so page until a short page.
+    const { rows: events, error } = await loadAllCityRows(numericId, city);
 
     if (error) {
       Sentry.captureException(error);
@@ -529,7 +628,7 @@ router.get("/:id/:city", async (req: Request, res: Response) => {
     const canonicalMap = await loadCanonicalVenueMap(visibleEvents);
     const eventsWithGenres: EventWithGenres[] = visibleEvents.map((event) => {
       const shaped = toEventWithGenres(event, canonicalMap);
-      return shaped;
+      return trimCityEvent(shaped);
     });
 
     const response: ApiResponse<EventWithGenres[]> = {
